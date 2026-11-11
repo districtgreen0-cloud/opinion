@@ -199,14 +199,14 @@ td.t{white-space:normal;min-width:200px;color:rgba(255,255,255,.7)}td a{color:va
     <div class="row"><select id="pool"><option value="all">All registered users</option><option value="opinions">Left an OPINION</option><option value="entries">Draw entrants (X handle)</option></select><span id="count" class="chip"></span></div></div>
   <div class="stage">
     <div class="glass machine" id="machine">
-      <div class="top"><div class="bulbs" id="b1"></div><div class="counter">ROLL <span id="rollN">#0</span></div><div class="bulbs" id="b2"></div></div>
+      <div class="top"><div class="bulbs" id="b1"></div><div class="bulbs" id="b2"></div></div>
       <div class="window"><div class="drum" id="drum"></div><div class="payline"></div><div class="flash"></div></div>
       <div class="ctrl"><button class="spin" id="spin">ROLL</button></div>
     </div>
     <div class="lever" id="lever" title="Pull to roll"><div class="base"></div><div class="arm"><div class="stick"></div><div class="knob"></div></div></div>
   </div>
   <div class="glass res" id="res"></div>
-  <div class="glass panel"><div class="hd"><span class="k">Roll history</span><span class="k" id="histN"></span></div><div class="scroll"><table id="log"></table></div></div>
+  <div class="glass panel"><div class="hd"><span class="k">Roll history</span></div><div class="scroll"><table id="log"></table></div></div>
   <div class="glass panel"><div class="hd"><span class="k">Pool</span><input id="q" placeholder="Search" style="padding:7px 12px;font-size:12.5px;max-width:200px"></div><div class="scroll"><table id="poolT"></table></div></div>
 </div></div><div class="burst" id="burst"></div>
 <script>
@@ -277,15 +277,15 @@ function render(){var d=S.draw;if(!d){$('#title').textContent='No draw found';$(
   $('#title').textContent=d.title;
   var open=Date.now()<d.endsAt;$('#sub').innerHTML=d.drawnAt?'Winner confirmed '+esc(when(d.drawnAt)):'Entries close '+esc(when(d.endsAt))+' London';
   $('#count').className='chip'+(open&&!d.drawnAt?' live':'');$('#count').textContent=S.pool.length+' in pool';
-  $('#rollN').textContent='#'+S.rolls;$('#histN').textContent=S.rolls+' rolls';
-  $('#log').innerHTML='<tr><th>#</th><th>Time (London)</th><th>Picked</th><th>X</th><th>Pool</th><th></th></tr>'+S.spins.map(function(s,i){var p=S.pool.find(function(x){return x.id===s.account_id})||{};return '<tr><td class="mute">'+(S.rolls-i)+'</td><td>'+esc(when(s.at))+'</td><td>'+esc(s.handle)+'</td><td>'+(p.x_handle?'<a target="_blank" rel="noreferrer" href="https://x.com/'+encodeURIComponent(p.x_handle)+'">@'+esc(p.x_handle)+'</a>':'<span class="mute">—</span>')+'</td><td class="mute">'+s.pool_size+' · '+esc(s.pool)+'</td><td>'+(s.verdict==='winner'?'<span class="wtag">WINNER</span>':s.verdict==='withdrawn'?'<span class="mute">withdrawn</span>':'')+'</td></tr>'}).join('');
+  
+  $('#log').innerHTML='<tr><th>Time (London)</th><th>Picked</th><th>X</th><th>Pool</th><th></th></tr>'+S.spins.map(function(s,i){var p=S.pool.find(function(x){return x.id===s.account_id})||{};return '<tr><td>'+esc(when(s.at))+'</td><td>'+esc(s.handle)+'</td><td>'+(p.x_handle?'<a target="_blank" rel="noreferrer" href="https://x.com/'+encodeURIComponent(p.x_handle)+'">@'+esc(p.x_handle)+'</a>':'<span class="mute">—</span>')+'</td><td class="mute">'+s.pool_size+' · '+esc(s.pool)+'</td><td>'+(s.verdict==='winner'?'<span class="wtag">WINNER</span>':s.verdict==='withdrawn'?'<span class="mute">withdrawn</span>':'')+'</td></tr>'}).join('');
   filterPool();$('#spin').disabled=spinning||!S.pool.length}
 function filterPool(){var q=$('#q').value.trim().toLowerCase();var rows=S.pool.filter(function(p){return !q||[p.handle,p.x_handle,p.email,p.opinion].join(' ').toLowerCase().indexOf(q)>=0});
   $('#poolT').innerHTML='<tr><th>Handle</th><th>X</th><th>Email</th><th>OPINION</th></tr>'+rows.map(function(p){return '<tr><td>'+esc(p.handle)+'</td><td>'+(p.x_handle?'<a target="_blank" rel="noreferrer" href="https://x.com/'+encodeURIComponent(p.x_handle)+'">@'+esc(p.x_handle)+'</a>':'<span class="mute">—</span>')+'</td><td>'+esc(p.email)+'</td><td class="t">'+(p.opinion?esc(p.opinion):'<span class="mute">—</span>')+'</td></tr>'}).join('')}
 function card(p,tag,cls){return '<span class="tag '+(cls||'')+'">'+tag+'</span><div class="big"><div class="av">'+init(p)+'</div><div class="who"><div class="h">'+esc(p.handle)+'</div><div class="x">'+(p.email?esc(p.email):'')+'</div></div></div>'
   +(p.opinion?'<div class="op">“'+esc(p.opinion)+'”</div>':'')+'<div class="meta">'+xLink(p)+(p.cell?'<span>hex '+esc(p.cell)+'</span>':'<span>no OPINION yet</span>')+'</div>'}
 function showPick(p,spinId){var d=S.draw;var el=$('#res');
-  el.innerHTML=card(p,'Roll #'+S.rolls+' · picked')+'<div class="row acts">'+(d&&!d.drawnAt?'<input type="text" id="note" placeholder="Note (optional)"><label class="row" style="gap:6px;font-size:13px;color:var(--soft)"><input type="checkbox" id="mail" checked style="width:auto;padding:0"> email them</label><button class="ok" id="yes">✓ Confirm winner</button>':'')+'<button id="again">↻ Roll again</button></div>';
+  el.innerHTML=card(p,'Picked')+'<div class="row acts">'+(d&&!d.drawnAt?'<input type="text" id="note" placeholder="Note (optional)"><label class="row" style="gap:6px;font-size:13px;color:var(--soft)"><input type="checkbox" id="mail" checked style="width:auto;padding:0"> email them</label><button class="ok" id="yes">✓ Confirm winner</button>':'')+'<button id="again">↻ Roll again</button></div>';
   requestAnimationFrame(function(){el.classList.add('show')});
   $('#again').onclick=roll;var y=$('#yes');if(y)y.onclick=async function(){if(!confirm('Confirm '+p.handle+' as the winner?'))return;try{await api('verdict',{spinId:spinId,verdict:'winner',note:$('#note').value,email:$('#mail').checked})}catch(e){return alert(e.message)}burst(140);await load(true);showWinner(p)}}
 function showWinner(p){var el=$('#res');el.innerHTML=card(p,'★ Winner confirmed','w')+'<div class="row acts"><button id="again">↻ Keep rolling (for fun)</button><button class="no" id="reopen">Withdraw winner</button></div>';
