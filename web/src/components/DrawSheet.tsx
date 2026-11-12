@@ -111,9 +111,12 @@ export default function DrawSheet() {
             <div className="mt-3 rounded-2xl border border-[#14f195]/30 bg-gradient-to-br from-[#9945ff]/15 to-[#14f195]/10 p-4">
               <div className="font-mono text-[10px] tracking-[0.2em] text-[#14f195] uppercase">{me?.won ? 'You won' : 'Winner'}</div>
               <div className="mt-1 text-[20px] font-semibold text-white">{draw.winner?.handle ?? '—'}</div>
-              <div className="text-[12px] text-white/60">
-                @{draw.winner?.xHandle} · prize: {draw.prize}
-              </div>
+              {draw.winner?.xHandle && (
+                <a href={`https://x.com/${draw.winner.xHandle}`} target="_blank" rel="noreferrer" className="mt-0.5 inline-block text-[13px] text-[#14f195] hover:underline">
+                  𝕏 @{draw.winner.xHandle} ↗
+                </a>
+              )}
+              <div className="mt-2 text-[12px] leading-snug text-white/60">Prize: {draw.prize}</div>
               {draw.winner?.cell && (
                 <button onClick={() => showHex(draw.winner!.cell)} className="btn-black mt-3 !rounded-xl !px-3 !py-1.5 text-[12px]">
                   Show the winning hex →
@@ -121,6 +124,13 @@ export default function DrawSheet() {
               )}
               {me?.won && <p className="mt-2 text-[12px] text-[#14f195]">Check your email: we need a reply from your X account to confirm and deliver.</p>}
             </div>
+            <p className="mt-3 text-[12.5px] leading-relaxed text-white/70">
+              Congrats, see you at Olympia 🇬🇧 This was the first OPINION reward. More are coming: follow{' '}
+              <a href={xLink} target="_blank" rel="noreferrer" className="text-white underline decoration-white/30">
+                @{draw.xAccount}
+              </a>{' '}
+              so you don’t miss the next one.
+            </p>
             {draw.anchor !== 'manual' && (
               <>
             <div className="num mt-3 text-[11.5px] text-fog">
