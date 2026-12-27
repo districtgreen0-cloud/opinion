@@ -60,7 +60,8 @@ function useNarrow() {
 
 function CitySearch({ onPick }: { onPick: (c: City) => void }) {
   const narrow = useNarrow()
-  const sheetOnPhone = useStore((s) => !!s.selectedCell || s.tab !== 'explore') && narrow
+  const hexOpen = useStore((s) => !!s.selectedCell || s.tab !== 'explore')
+  const sheetOnPhone = hexOpen && narrow
   const navigating = useStore((s) => !!s.nav) // the trip panel owns the bottom of the screen
   const entered = useStore((s) => s.entered)
   const city = useStore((s) => s.city)
@@ -135,7 +136,7 @@ function CitySearch({ onPick }: { onPick: (c: City) => void }) {
   }
   if (sheetOnPhone || navigating) return null // a panel covers this spot
   return (
-    <div className="pointer-events-auto relative w-full max-w-[340px]">
+    <div className={`pointer-events-auto relative w-full ${hexOpen ? 'max-w-[340px] md:max-w-[300px]' : 'max-w-[340px]'}`}>
       {list.length > 0 && (
         <ul className="glass-strong absolute inset-x-0 bottom-full mb-2 overflow-hidden rounded-2xl p-1" style={{ background: 'var(--panel-solid)' }} aria-label="Search results" role="listbox">
           {list.map((h, i) => (
@@ -204,7 +205,7 @@ export default function CityPicker() {
   return (
     <>
       {splashDone && mapReady && (
-        <div className={`pointer-events-none fixed inset-x-0 z-40 flex justify-center px-3 ${stripUp ? (tallStrip ? 'bottom-[calc(var(--dock-h)+138px)]' : 'bottom-[calc(var(--dock-h)+98px)]') : 'bottom-[calc(var(--dock-h)+14px)]'} lg:bottom-[calc(var(--dock-h)+14px)] ${hexOpen ? 'md:max-[1209px]:pl-[432px]' : ''}`}>
+        <div className={`pointer-events-none fixed inset-x-0 z-40 flex justify-center px-3 ${stripUp ? (tallStrip ? 'bottom-[calc(var(--dock-h)+138px)]' : 'bottom-[calc(var(--dock-h)+98px)]') : 'bottom-[calc(var(--dock-h)+14px)]'} lg:bottom-[calc(var(--dock-h)+14px)] ${hexOpen ? 'md:max-[1167px]:pl-[432px]' : ''}`}>
           <CitySearch
             onPick={(c) => {
               setFlying(c)
