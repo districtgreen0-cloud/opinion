@@ -30,7 +30,7 @@ const MAX_LOCAL = 1500
 const RAW = import.meta.env.VITE_API_URL as string | undefined
 const BASE = LIVE ? (RAW ?? '').replace(/\/$/, '') : ''
 
-export const coarseCell = (lat: number, lng: number) => latLngToCell(lat, lng, 8) // done on-device: res 10 never leaves
+export const coarseCell = (lat: number, lng: number) => latLngToCell(lat, lng, 8) // done on-device: the fine hex never leaves
 
 export function readLog(): EarnEvent[] {
   try {

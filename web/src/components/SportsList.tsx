@@ -3,6 +3,7 @@ import { useStore } from '../store'
 import { toCell } from '../lib/h3'
 import type { Game } from '../lib/types'
 import { useMajors, gameWhen, KIND_LABEL, kindOfId, majorRgb, SPORT_EMOJI, type Major } from '../lib/sports'
+import { Icon } from './Icon'
 
 const EMPTY: Game[] = []
 
@@ -57,7 +58,7 @@ function GameCard({ g, compact }: { g: Game; compact?: boolean }) {
         </div>
       ))}
       <div className="mt-1 flex items-center gap-1 truncate text-[10.5px] text-white/45">
-        🏟 {g.venue}
+        <Icon name="stadium" className="h-3 w-3" draw={false} />{g.venue}
         {!compact && (
           <a
             href={g.url}

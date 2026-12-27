@@ -23,6 +23,13 @@ import ZoomRail from './components/ZoomRail'
 import NavHUD from './components/NavHUD'
 import NavSearch from './components/NavSearch'
 import DrawSheet from './components/DrawSheet'
+import CreateEvent from './components/CreateEvent'
+import EventPage from './components/EventPage'
+import CalendarSheet from './components/CalendarSheet'
+import TicketSheet from './components/TicketSheet'
+import CallSheet from './components/CallSheet'
+import { useUserEvents } from './hooks/useUserEvents'
+import { useEventInbox } from './hooks/useEventInbox'
 import ProfileCard from './components/Profile'
 import { useAuthBoot } from './hooks/useAuthBoot'
 import LiteMode, { hasWebGL2 } from './components/LiteMode'
@@ -40,6 +47,8 @@ export default function App() {
   useGeolocation()
   useMockRealtime()
   useEventFeeds()
+  useUserEvents()
+  useEventInbox()
   useSportsFeed()
   useTheme()
   useEarn()
@@ -90,6 +99,11 @@ export default function App() {
       <EarnSheet />
       <NavSearch />
       <DrawSheet />
+      <CalendarSheet />
+      <EventPage />
+      <CreateEvent />
+      <TicketSheet />
+      <CallSheet />
       <ProfileCard />
       <AuthModal />
       <Splash />

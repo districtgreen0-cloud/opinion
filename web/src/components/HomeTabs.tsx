@@ -12,7 +12,7 @@ const ITEMS: { id: F; label: string; dot: string }[] = [
   { id: 'event', label: 'Events', dot: '#00c2ff' },
   { id: 'sport', label: 'Sports', dot: '#ffb020' },
   { id: 'topic', label: 'OPINION', dot: '#b26bff' },
-  { id: 'note', label: 'Notes', dot: '#e8e8ee' },
+  { id: 'note', label: 'Notes', dot: '#a9a9b6' },
   { id: 'job', label: 'Jobs', dot: '#3dffa8' },
 ]
 
@@ -50,8 +50,8 @@ export default function HomeTabs() {
       if (k === 'reply') continue
       if (k === 'job' && !['open', 'funded'].includes(p.jobStatus ?? 'open')) continue // only jobs you can still take
       c[k]++
-      c.all++
     }
+    c.all = c.event + c.sport + c.topic + c.note + c.job // "All" shows every layer, so it counts every layer
     return c
   }, [comments, city, games])
 

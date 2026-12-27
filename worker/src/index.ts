@@ -3,12 +3,15 @@ import { handleSports } from "./sports";
 import { earnCron, handleEarn, isAdmin } from "./earn";
 import { handleMemories } from "./memories";
 import { handleFriends } from "./friends";
+import { handleUserEvents } from "./events";
+import { handleTickets } from "./tickets";
 import { autoReveal, handleDraw, MIN_OPINION, recordEntry } from "./draw";
-import { getResolution, isValidCell, latLngToCell } from "h3-js";
+import { cellToCenterChild, getResolution, isValidCell, latLngToCell } from "h3-js";
 import { HexRoom } from "./hex-room";
 import { buildTree, type Leaf } from "./merkle";
 import { corsHeaders, err, json, readJson, clean, str, WALLET_RE } from "./http";
 import { handleZk, ZkRoom } from "./zk";
+import { handlePush } from "./push";
 import { getAccount, handleAuth } from "./auth";
 import type { Comment, JobStatus, NewComment, OpinionEvent, PostKind } from "./types";
 
@@ -411,13 +414,23 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
 
   if (m === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders(req) });
 
-  if (path.startsWith("/api/auth/")) {
+  if (path.startsWith("/api/auth/") || path.startsWith("/api/profile/")) {
     const res = await handleAuth(req, env, ctx, path, m);
     if (res) return res;
   }
 
   if (path.startsWith("/api/memories") || path.startsWith("/api/media/")) {
     const res = await handleMemories(req, env, url, path, m);
+    if (res) return res;
+  }
+
+  if (path.startsWith("/api/tickets/")) {
+    const res = await handleTickets(req, env, url, path, m);
+    if (res) return res;
+  }
+
+  if (path.startsWith("/api/events/")) {
+    const res = await handleUserEvents(req, env, ctx, url, path, m);
     if (res) return res;
   }
 
@@ -437,7 +450,11 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
   }
 
   if (path.startsWith("/api/zk/")) {
-    const res = await handleZk(req, env, url, path, m);
+    const res = await handleZk(req, env, url, path, m, ctx);
+    if (res) return res;
+  }
+  if (path.startsWith("/api/push/")) {
+    const res = await handlePush(req, env, path, m);
     if (res) return res;
   }
 
@@ -475,6 +492,32 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
     ];
     if (stmts.length) await env.DB.batch(stmts);
     return json(req, { ok: true, cell, removed: ids });
+  }
+  // admin, one-off: move every post / memory / job from older-resolution hexes into the current H3_RES
+  // (each old hex maps to its centre child). Idempotent; ?dry=1 only reports.
+  if (path === "/api/admin/rehex" && m === "POST") {
+    if (!isAdmin(req, env)) return err(req, "forbidden", 403);
+    const res = Number(env.H3_RES);
+    const dry = url.searchParams.get("dry") === "1";
+    const tables = ["comments_index", "post_log", "jobs", "memories"];
+    const cells = new Set<string>();
+    for (const t of tables) {
+      const r = await env.DB.prepare(`SELECT DISTINCT cell FROM ${t}`).all<{ cell: string }>();
+      for (const { cell } of r.results) if (isValidCell(cell) && getResolution(cell) < res) cells.add(cell);
+    }
+    const moved: { from: string; to: string; posts: number }[] = [];
+    for (const from of cells) {
+      const to = cellToCenterChild(from, res);
+      let posts = 0;
+      if (!dry) {
+        const rows = await env.HEX_ROOM.getByName(from).exportAll();
+        posts = await env.HEX_ROOM.getByName(to).importRows(rows, to);
+        await env.DB.batch(tables.map((t) => env.DB.prepare(`UPDATE ${t} SET cell = ? WHERE cell = ?`).bind(to, from)));
+        await env.HEX_ROOM.getByName(from).clearAll();
+      }
+      moved.push({ from, to, posts });
+    }
+    return json(req, { ok: true, res, dry, moved });
   }
   if (path === "/api/jobs" && m === "GET") return listJobs(req, env, url);
   const jobAct = path.match(/^\/api\/jobs\/([0-9a-fA-F-]{8,64})\/([a-z]+)$/);

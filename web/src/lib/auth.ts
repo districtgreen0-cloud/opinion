@@ -15,6 +15,10 @@ export type Account = {
   providers: ('google' | 'email')[]
   createdAt: number
   opinionAt?: number | null
+  firstName?: string | null
+  lastName?: string | null
+  bio?: string | null
+  socials?: Partial<Record<'instagram' | 'x' | 'youtube' | 'tiktok' | 'linkedin' | 'website', string>>
 }
 
 const RAW = import.meta.env.VITE_API_URL as string | undefined
@@ -22,7 +26,7 @@ const BASE = (RAW ?? '').replace(/\/$/, '')
 export const AUTH_DEMO = !LIVE
 export const EMAIL_RE = /^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,24}$/
 
-const call = async <T,>(path: string, init?: RequestInit): Promise<{ ok: true; data: T } | { ok: false; status: number; error: string; data?: Record<string, unknown> }> => {
+export const call = async <T,>(path: string, init?: RequestInit): Promise<{ ok: true; data: T } | { ok: false; status: number; error: string; data?: Record<string, unknown> }> => {
   try {
     const r = await fetch(`${BASE}${path}`, { credentials: 'include', headers: { 'content-type': 'application/json' }, ...init })
     const data = await r.json().catch(() => ({}))

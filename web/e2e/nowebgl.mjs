@@ -1,7 +1,7 @@
 // Simulates Brave on iOS with WebGL blocked (Shields / Lockdown Mode) → lite mode must render, no fatal screen.
 import { webkit, devices } from 'playwright-core'
 const OUT = new URL('./shots/', import.meta.url).pathname
-const URL_ = process.argv[2] ?? 'http://localhost:4701'
+const URL_ = process.argv[2] ?? 'http://localhost:4702'
 const b = await webkit.launch()
 const ctx = await b.newContext({ ...devices['iPhone 15'], userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.0.1 Mobile/15E148 Safari/604.1 Brave' })
 await ctx.addInitScript(() => {

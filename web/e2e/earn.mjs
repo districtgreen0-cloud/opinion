@@ -1,6 +1,6 @@
 // Earn mode: opt-in consent per tier → contributions + points → My data (export / delete / stop). Usage: node e2e/earn.mjs [url]
 import { chromium, webkit, devices } from 'playwright-core'
-const URL_ = process.argv[2] ?? 'http://localhost:4701'
+const URL_ = process.argv[2] ?? 'http://localhost:4702'
 const OUT = new URL('./shots/', import.meta.url).pathname
 const errs = [], R = {}
 const init = () => { sessionStorage.setItem('opinion:splash', '1'); sessionStorage.setItem('opinion:entered', '1'); localStorage.setItem('opinion:busyAt', String(Date.now() - 15 * 60000 + 21000)) }

@@ -1,6 +1,6 @@
 // Zoom rail: tape follows zoom, drag zooms, compass resets north, clicks fire. Usage: node e2e/zoomrail.mjs [url]
 import { chromium, webkit, devices } from 'playwright-core'
-const URL_ = process.argv[2] ?? 'http://localhost:4701'
+const URL_ = process.argv[2] ?? 'http://localhost:4702'
 const OUT = new URL('./shots/', import.meta.url).pathname
 const errs = [], R = {}
 const init = () => { sessionStorage.setItem('opinion:splash', '1'); sessionStorage.setItem('opinion:entered', '1') }
@@ -10,7 +10,7 @@ p.on('pageerror', (e) => errs.push(e.message))
 await p.addInitScript(init)
 // count audio clicks
 await p.addInitScript(() => { const o = AudioBufferSourceNode.prototype.start; window.__clicks = 0; AudioBufferSourceNode.prototype.start = function (...a) { window.__clicks++; return o.apply(this, a) } })
-await p.goto(URL_); await p.waitForFunction(() => window.__map?.loaded(), null, { timeout: 120000 }); await p.waitForTimeout(5000)
+await p.goto(URL_); await p.waitForFunction(() => window.__map?.loaded(), null, { timeout: 120000 }); await p.evaluate(() => { const s = window.__store?.getState(); if (s && !s.entered) s.openCity(s.city) }); await p.waitForTimeout(2500) /* app opens on the world map; these checks need a city */; await p.waitForTimeout(5000)
 const rail = p.getByRole('slider', { name: 'Map zoom' })
 R.railBox = await rail.boundingBox()
 // the drag itself is the first gesture (unlocks audio)
@@ -35,7 +35,7 @@ const w = await webkit.launch()
 const m = await (await w.newContext({ ...devices['iPhone 15'] })).newPage()
 m.on('pageerror', (e) => errs.push('iphone ' + e.message))
 await m.addInitScript(init)
-await m.goto(URL_); await m.waitForFunction(() => window.__map?.loaded(), null, { timeout: 120000 }); await m.waitForTimeout(6000)
+await m.goto(URL_); await m.waitForFunction(() => window.__map?.loaded(), null, { timeout: 120000 }); await m.evaluate(() => { const s = window.__store?.getState(); if (s && !s.entered) s.openCity(s.city) }); await m.waitForTimeout(2500) /* app opens on the world map; these checks need a city */; await m.waitForTimeout(6000)
 console.log('iphone rail', JSON.stringify(await m.getByRole('slider', { name: 'Map zoom' }).boundingBox()), 'errs', JSON.stringify(errs))
 await m.screenshot({ path: OUT + 'zoomrail-iphone.png' })
 await w.close()

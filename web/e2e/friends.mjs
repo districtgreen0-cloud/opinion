@@ -22,7 +22,7 @@ const A = await open('anna'), B = await open('boris')
 const card = (pg, h) => pg.evaluate((h) => window.__store.getState().openProfile({ handle: h, avatar: 'av:1', x: 600, y: 300 }), h)
 R.hasStore = await A.p.evaluate(() => !!window.__store)
 await card(A.p, B.handle); await A.p.waitForTimeout(500)
-await A.p.getByRole('button', { name: '+ Add friend' }).click(); await A.p.waitForTimeout(1500)
+await A.p.getByRole('button', { name: 'Add friend' }).click(); await A.p.waitForTimeout(1500)
 R.aAfterSend = await A.p.getByRole('button', { name: /Requested/ }).count()
 // B: no reload, wait for the poll (tab focus triggers it too)
 await B.p.evaluate(() => window.__store.getState().loadFriends()); await B.p.waitForTimeout(1200)
@@ -38,7 +38,7 @@ R.aFriends = await A.p.evaluate(() => Object.values(window.__store.getState().fr
 R.aCard = await A.p.getByRole('button', { name: 'Message' }).count()
 // fake handle → clear message, no phantom request
 await card(A.p, '@nobody_here_x'); await A.p.waitForTimeout(400)
-await A.p.getByRole('button', { name: '+ Add friend' }).click(); await A.p.waitForTimeout(1200)
+await A.p.getByRole('button', { name: 'Add friend' }).click(); await A.p.waitForTimeout(1200)
 R.noAccount = await A.p.getByText(/has no account yet/).count()
 // B unfriends → A loses it
 await B.p.evaluate((h) => window.__store.getState().removeFriend(h), A.handle); await B.p.waitForTimeout(1000)

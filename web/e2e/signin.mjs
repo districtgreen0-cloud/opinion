@@ -1,6 +1,6 @@
 // Sign in / Sign up: one button → wallet, Google or email. Usage: node e2e/signin.mjs [url]
 import { chromium, webkit, devices } from 'playwright-core'
-const URL_ = process.argv[2] ?? 'http://localhost:4701'
+const URL_ = process.argv[2] ?? 'http://localhost:4702'
 const OUT = new URL('./shots/', import.meta.url).pathname
 const errs = [], R = {}
 const init = () => { sessionStorage.setItem('opinion:splash', '1'); sessionStorage.setItem('opinion:entered', '1') }
@@ -8,7 +8,7 @@ const b = await chromium.launch({ executablePath: '/Applications/Google Chrome.a
 const p = await (await b.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 })).newPage()
 p.on('pageerror', (e) => errs.push(e.message))
 await p.addInitScript(init)
-await p.goto(URL_); await p.waitForFunction(() => window.__map?.loaded(), null, { timeout: 120000 }); await p.waitForTimeout(3000)
+await p.goto(URL_); await p.waitForFunction(() => window.__map?.loaded(), null, { timeout: 120000 }); await p.evaluate(() => { const s = window.__store?.getState(); if (s && !s.entered) s.openCity(s.city) }); await p.waitForTimeout(2500) /* app opens on the world map; these checks need a city */; await p.waitForTimeout(3000)
 const btn = p.getByRole('button', { name: 'Sign in or sign up' })
 R.button = (await btn.innerText()).trim()
 R.oldConnect = await p.getByRole('button', { name: /^Connect$/ }).count()
@@ -20,7 +20,7 @@ await dlg.getByRole('tab', { name: 'Sign up' }).click(); await p.waitForTimeout(
 R.upTitle = await dlg.locator('h2').innerText()
 R.upGoogle = await dlg.getByRole('button', { name: /Sign up with Google/ }).count()
 await p.screenshot({ path: OUT + 'signin-up.png' })
-await dlg.getByRole('button', { name: /Connect wallet/ }).click(); await p.waitForTimeout(500)
+await dlg.getByRole('button', { name: /Solflare/ }).click(); await p.waitForTimeout(500)
 R.walletStep = await dlg.locator('h2').innerText()
 await p.screenshot({ path: OUT + 'signin-wallet.png' })
 await dlg.getByRole('button', { name: 'Use a demo wallet' }).click(); await p.waitForTimeout(800)
@@ -33,7 +33,7 @@ const w = await webkit.launch()
 const m = await (await w.newContext({ ...devices['iPhone 15'] })).newPage()
 m.on('pageerror', (e) => errs.push('iphone ' + e.message))
 await m.addInitScript(init)
-await m.goto(URL_); await m.waitForFunction(() => window.__map?.loaded(), null, { timeout: 120000 }); await m.waitForTimeout(4000)
+await m.goto(URL_); await m.waitForFunction(() => window.__map?.loaded(), null, { timeout: 120000 }); await m.evaluate(() => { const s = window.__store?.getState(); if (s && !s.entered) s.openCity(s.city) }); await m.waitForTimeout(2500) /* app opens on the world map; these checks need a city */; await m.waitForTimeout(4000)
 await m.getByRole('button', { name: 'Sign in or sign up' }).click(); await m.waitForTimeout(900)
 await m.screenshot({ path: OUT + 'signin-iphone.png' })
 console.log('iphone ok, errs', JSON.stringify(errs))

@@ -12,15 +12,15 @@ export type CityRow = [name: string, country: string, lng: number, lat: number, 
 export async function addWorldLayers(map: maplibregl.Map, before: string) {
   const m = map as unknown as { addLayer: (l: unknown, b?: string) => void }
   map.addSource('world', { type: 'geojson', data: '/world/countries.json', tolerance: 0.2 })
-  m.addLayer({ id: 'world-ocean', type: 'background', maxzoom: 5.6, paint: { 'background-color': '#000', 'background-opacity': fade() } }, before)
+  m.addLayer({ id: 'world-ocean', type: 'background', maxzoom: 5.6, paint: { 'background-color': '#0e0f11', 'background-opacity': fade() } }, before)
   m.addLayer(
     {
       id: 'world-fill', type: 'fill', source: 'world', maxzoom: 5.6,
-      paint: { 'fill-opacity': fade(), 'fill-antialias': false, 'fill-color': ['match', ['get', 'b'], 4, '#1de9a6', 3, '#3a9fc9', 2, '#7a4fdb', 1, '#32235f', '#1c1c21'] },
+      paint: { 'fill-opacity': fade(), 'fill-antialias': false, 'fill-color': '#5a5d64' },
     },
     before,
   )
-  m.addLayer({ id: 'world-line', type: 'line', source: 'world', maxzoom: 5.6, paint: { 'line-color': '#000', 'line-width': 0.6, 'line-opacity': fade() } }, before)
+  m.addLayer({ id: 'world-line', type: 'line', source: 'world', maxzoom: 5.6, paint: { 'line-color': '#0e0f11', 'line-width': 0.7, 'line-opacity': fade() } }, before)
 
   const rows: CityRow[] = await fetch('/world/cities.json').then((r) => r.json()).catch(() => [])
   map.addSource('capitals', {

@@ -1,15 +1,15 @@
 // San Francisco: city switch, live events, CA cards, traffic lights, hex posting, iPhone. Usage: node e2e/sf.mjs [url]
 import { chromium, webkit, devices } from 'playwright-core'
-const URL_ = process.argv[2] ?? 'https://opinion-london.calderabalkan.workers.dev'
+const URL_ = process.argv[2] ?? 'http://localhost:4702'
 const OUT = new URL('./shots/', import.meta.url).pathname
 const R = {}, errs = []
 const b = await chromium.launch({ executablePath: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', headless: true })
 const p = await (await b.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 })).newPage()
 p.on('pageerror', (e) => errs.push(e.message))
-await p.goto(URL_); await p.waitForFunction(() => window.__map?.loaded(), null, { timeout: 120000 }); await p.waitForTimeout(3000)
-// switch city via the top-bar menu
-await p.getByRole('button', { name: /London/ }).first().click(); await p.waitForTimeout(400)
-await p.getByRole('button', { name: /San Francisco/ }).click()
+await p.goto(URL_); await p.waitForFunction(() => window.__map?.loaded(), null, { timeout: 120000 }); await p.evaluate(() => { const s = window.__store?.getState(); if (s && !s.entered) s.openCity(s.city) }); await p.waitForTimeout(2500) /* app opens on the world map; these checks need a city */; await p.waitForTimeout(3000)
+// switch city via the search (the top-bar menu now only holds World view)
+await p.getByRole('textbox', { name: 'Search cities, places or coordinates' }).fill('San Francisco'); await p.waitForTimeout(1500)
+await p.getByRole('listbox', { name: 'Search results' }).getByRole('button', { name: /San Francisco/ }).first().click()
 await p.waitForTimeout(9000)
 R.center = await p.evaluate(() => { const c = window.__map.getCenter(); return [+c.lng.toFixed(3), +c.lat.toFixed(3)] })
 const tabs = p.getByRole('tablist', { name: 'Show on map' })
@@ -20,10 +20,10 @@ R.firstEvent = (await p.locator('aside li').first().innerText()).replace(/\n/g, 
 await p.screenshot({ path: OUT + 'sf-events.png' })
 await tabs.getByRole('tab', { name: /^All/i }).click()
 // cards → California
-const sc = p.getByRole('button', { name: 'Crypto cards available here' })
-R.cardsButton = (await sc.innerText()).trim()
-await sc.click({ timeout: 90000 }); await p.waitForTimeout(800)
-const panel = p.locator('section').first()
+// (map shortcut removed) Market › Cards
+await p.locator('nav').getByText('Market', { exact: true }).click(); await p.waitForTimeout(900)
+await p.getByRole('tab', { name: /Cards/ }).first().click(); await p.waitForTimeout(800)
+const panel = p.locator('section', { has: p.getByRole('tab', { name: /Cards/ }) }).first() // the Market panel (other <section>s exist)
 const t = await panel.innerText()
 R.cardsHeader = t.match(/California, US · (\d+)/)?.[1]
 R.caHasKrak = t.includes('Krak'); R.caHasPhantom = t.includes('Phantom')
@@ -34,7 +34,7 @@ await p.evaluate(() => window.__map.jumpTo({ center: [-122.4035, 37.7855], zoom:
 await p.screenshot({ path: OUT + 'sf-lights.png' })
 const [x, y] = await p.evaluate(() => { const q = window.__map.project([-122.4035, 37.7855]); return [q.x, q.y] })
 await p.mouse.click(x, y); await p.waitForTimeout(800)
-await p.getByRole('button', { name: /Teleport here/ }).click(); await p.waitForTimeout(300)
+await p.getByRole('button', { name: /Teleport/ }).click(); await p.waitForTimeout(300)
 await p.locator('section').first().getByRole('tab', { name: /^Notes/ }).click()
 await p.getByLabel('Comment').fill('hello from SoMa'); await p.getByRole('button', { name: 'Drop', exact: true }).click(); await p.waitForTimeout(600)
 R.hexPost = (await p.locator('section').first().innerText()).includes('hello from SoMa')
@@ -45,7 +45,7 @@ const w = await webkit.launch()
 const m = await (await w.newContext({ ...devices['iPhone 15'] })).newPage()
 m.on('pageerror', (e) => errs.push('iphone ' + e.message))
 await m.addInitScript(() => localStorage.setItem('opinion:city2', JSON.stringify('sf')))
-await m.goto(URL_); await m.waitForFunction(() => window.__map?.loaded(), null, { timeout: 120000 }); await m.waitForTimeout(6000)
+await m.goto(URL_); await m.waitForFunction(() => window.__map?.loaded(), null, { timeout: 120000 }); await m.evaluate(() => { const s = window.__store?.getState(); if (s && !s.entered) s.openCity(s.city) }); await m.waitForTimeout(2500) /* app opens on the world map; these checks need a city */; await m.waitForTimeout(6000)
 await m.screenshot({ path: OUT + 'sf-iphone.png' })
 console.log('iphone city', await m.locator('text=San Francisco').count(), 'errs', JSON.stringify(errs))
 await w.close()

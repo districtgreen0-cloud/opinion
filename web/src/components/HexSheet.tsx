@@ -8,20 +8,22 @@ import { createPortal } from 'react-dom'
 import { locate } from '../hooks/useGeolocation'
 import { ago, km, fmtKm, timeLabel } from '../lib/format'
 import { kindOf, type Comment } from '../lib/types'
-import { Avatar, Panel } from './bits'
+import { Avatar, HexPanel, Icon } from './bits'
+import { findLoaded, useEvents } from '../lib/userEvents'
 import JobCard from './JobCard'
 import { Person } from './Profile'
 import CameraCapture from './CameraCapture'
 import { deleteMemory, limitsFor, reportMemory, saveMemory, useHexMemories, type Memory } from '../lib/memories'
 
-type HexTab = 'topic' | 'note' | 'job' | 'memory'
+type HexTab = 'topic' | 'note' | 'job' | 'memory' | 'event'
 const TABS: { id: HexTab; label: string; empty: string }[] = [
   { id: 'topic', label: 'OPINION', empty: 'No OPINION yet. Leave the first one about this place.' },
   { id: 'note', label: 'Notes', empty: 'Silence. Leave the first note in this hex.' },
   { id: 'job', label: 'Jobs', empty: 'No jobs here. Post one, paid in USDC.' },
   { id: 'memory', label: 'Memories', empty: 'No memories here yet. Capture this place.' },
+  { id: 'event', label: 'Events', empty: 'No events in this hex yet. Host one here.' },
 ]
-const REWARD: Record<HexTab, [number, string]> = { topic: [15, 'OPINION posted'], note: [10, 'note dropped'], job: [10, 'job posted'], memory: [10, 'memory saved'] }
+const REWARD: Record<HexTab, [number, string]> = { topic: [15, 'OPINION posted'], note: [10, 'note dropped'], job: [10, 'job posted'], memory: [10, 'memory saved'], event: [0, ''] }
 
 export default function HexSheet() {
   const cell = useStore((s) => s.selectedCell)!
@@ -41,6 +43,8 @@ export default function HexSheet() {
   const [err, setErr] = useState<string | null>(null)
   const [f, setF] = useState({ text: '', title: '', price: '' })
   const memories = useHexMemories(cell)
+  // events whose venue sits in this hex (OPINION-created, Luma / Eventbrite feeds, the city list)
+  const hexEvents = useMemo(() => cityData(city).events.filter((e) => toCell(e.lat, e.lng) === cell).sort((a, b) => a.startsAt - b.startsAt), [city, cell])
   const [camera, setCamera] = useState(false)
   const [viewing, setViewing] = useState<Memory | null>(null)
   // demo: count across all your hexes (this browser) · live: the server enforces the daily cap
@@ -155,13 +159,22 @@ export default function HexSheet() {
   }
 
   return (
-    <Panel
+    <HexPanel
+      popKey={cell}
       kicker={`${place && !ev ? place.kind.replace(/_/g, ' ') + ' · ' : ''}Hex ${shortCell(cell)} · res ${H3_RES}`}
       title={ev ? ev.venue : place ? place.name : 'This hex'}
       onClose={() => s().selectCell(null)}
+      right={
+        <button onClick={navigateHere} className="btn-black flex h-8 items-center gap-1.5 !rounded-full !px-3 !py-0 text-[12px]" aria-label="Navigate here" title="Navigate here">
+          <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+            <path d="M3 11l18-8-8 18-2-8z" />
+          </svg>
+          {dist !== null ? fmtKm(dist) : 'Go'}
+        </button>
+      }
     >
       {ev && (
-        <button onClick={() => s().setTab('events')} className="mb-4 flex w-full items-center gap-3 rounded-2xl border hairline p-3 text-left hover:bg-white/[.03]">
+        <button onClick={() => s().setTab('events')} className="mb-3 flex w-full items-center gap-3 rounded-2xl border hairline p-2.5 text-left md:mb-4 md:p-3 hover:bg-white/[.03]">
           <div className="h-12 w-12 shrink-0 rounded-xl" style={{ background: ev.cover }} />
           <div className="min-w-0">
             <div className="flex items-center gap-2 text-[11px] text-fog">
@@ -172,25 +185,19 @@ export default function HexSheet() {
         </button>
       )}
 
-      <button onClick={navigateHere} className="btn-black mb-3 flex w-full items-center justify-center gap-2 !rounded-2xl !py-2 text-[13px]" aria-label="Navigate here">
-        <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-          <path d="M3 11l18-8-8 18-2-8z" />
-        </svg>
-        Navigate here{dist !== null ? <span className="text-fog">· {fmtKm(dist)}</span> : null}
-      </button>
 
       {/* sections per hex */}
-      <div className="mb-4 grid grid-cols-4 gap-1 rounded-2xl border hairline bg-white/[.02] p-1" role="tablist" aria-label="Hex sections">
+      <div className="mb-3 grid grid-cols-5 md:mb-4 gap-0.5 rounded-2xl border hairline bg-white/[.02] p-1" role="tablist" aria-label="Hex sections">
         {TABS.map((t) => (
           <button
             key={t.id}
             role="tab"
             aria-selected={tab === t.id}
             onClick={() => s().setHexTab(t.id)}
-            className={`flex items-center justify-center gap-1 rounded-xl py-2 text-[11.5px] font-medium transition sm:gap-1.5 sm:text-[12.5px] ${tab === t.id ? 'bg-gradient-to-b from-white/[.14] to-white/[.03] text-white shadow-[inset_0_1px_0_rgba(255,255,255,.18)]' : 'text-fog hover:text-white'}`}
+            className={`flex min-w-0 items-center justify-center gap-0.5 rounded-xl px-0.5 py-2 text-[10.5px] font-medium transition sm:gap-1 sm:text-[12px] ${tab === t.id ? 'bg-gradient-to-b from-white/[.14] to-white/[.03] text-white shadow-[inset_0_1px_0_rgba(255,255,255,.18)]' : 'text-fog hover:text-white'}`}
           >
             {t.label}
-            <span className="num text-[11px] text-white/40">{t.id === 'memory' ? memories.length : by[t.id].length}</span>
+            <span className="num text-[11px] text-white/40">{t.id === 'memory' ? memories.length : t.id === 'event' ? hexEvents.length : by[t.id].length}</span>
           </button>
         ))}
       </div>
@@ -199,7 +206,7 @@ export default function HexSheet() {
       {topic ? (
         <div>
           <button className="mb-3 text-[12px] text-fog hover:text-white" onClick={() => setOpenTopic(null)}>
-            ← All OPINIONS
+            <span className="inline-ic"><Icon name="arrowLeft" className="h-3.5 w-3.5" />All OPINIONS</span>
           </button>
           <h3 className="font-display text-[18px] leading-tight font-semibold text-white">{topic.title}</h3>
           <div className="mt-1 flex items-center gap-1.5 text-[11px] text-fog">
@@ -244,6 +251,32 @@ export default function HexSheet() {
             ))}
           </div>
         )
+      ) : tab === 'event' ? (
+        <ul className="space-y-2">
+          {hexEvents.length === 0 && <Empty text={TABS[4].empty} />}
+          {hexEvents.map((e) => (
+            <li key={e.id}>
+              <button
+                onClick={() => {
+                  const u = e.source === 'opinion' ? findLoaded(e.id) : null
+                  if (u) return useEvents.getState().openDetail(u)
+                  s().selectEvent(e.id)
+                  s().setTab('events')
+                }}
+                className="flex w-full items-center gap-3 rounded-2xl border hairline bg-white/[.02] p-2.5 text-left transition hover:bg-white/[.05]"
+              >
+                <span className="h-11 w-11 shrink-0 rounded-xl" style={{ background: e.cover }} />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-[14px] font-medium text-white">{e.title}</span>
+                  <span className="block truncate text-[11.5px] text-fog">
+                    {e.status === 'live' ? '● Live now' : timeLabel(e.startsAt)} · {e.host}
+                  </span>
+                </span>
+                <span className="inline-ic shrink-0 text-[12px] text-fog">{e.source === 'opinion' ? 'Open' : ''}<Icon name={e.source === 'opinion' ? 'arrowRight' : 'external'} className="h-3.5 w-3.5" draw={false} /></span>
+              </button>
+            </li>
+          ))}
+        </ul>
       ) : tab === 'note' ? (
         <ul className="space-y-3">
           {by.note.length === 0 && <Empty text={TABS[1].empty} />}
@@ -263,9 +296,20 @@ export default function HexSheet() {
         </div>
       )}
 
-      {/* ── composer (location-gated for every kind) */}
-      <div className="sticky bottom-0 -mx-5 mt-4 border-t hairline bg-[var(--sheet-foot)] px-5 pt-4">
-        {here && tab === 'memory' && !topic ? (
+      <div className="h-3 shrink-0 md:h-4" aria-hidden />
+      {/* ── composer (location-gated for every kind) — pinned to the bottom when the list is short */}
+      <div className="hex-foot sticky bottom-0 -mx-4 mt-auto border-t hairline px-4 pt-3 md:-mx-5 md:px-5 md:pt-4">
+        {tab === 'event' && !topic ? (
+          <button
+            onClick={() => {
+              const [lng, lat] = cellCenter(cell)
+              useEvents.getState().setCreateOpen(true, { lat, lng, name: ev ? ev.venue : place ? place.name : 'This hex' })
+            }}
+            className="w-full rounded-2xl bg-white py-3 text-[14px] font-semibold text-black transition hover:bg-white/90"
+          >
+            + Create event here
+          </button>
+        ) : here && tab === 'memory' && !topic ? (
           <button
             onClick={() => setCamera(true)}
             disabled={lim.hexTaken || !lim.left}
@@ -320,26 +364,28 @@ export default function HexSheet() {
             )}
           </form>
         ) : (
-          <div className="rounded-2xl border border-dashed border-white/10 p-4 text-center">
-            <div className="text-[14px] font-medium text-white">🔒 You must be here to post.</div>
-            <p className="mt-1 text-[12px] text-fog">
-              {pos ? `You're ${fmtKm(dist!)} away${pos.source === 'teleport' ? ' (teleported)' : ''}.` : 'Verify your location to post OPINIONS, notes and jobs here.'}
-            </p>
-            <div className="mt-3 flex justify-center gap-2">
+          <div className="flex items-center gap-2 rounded-2xl border border-dashed border-white/12 p-2.5 md:block md:p-4 md:text-center">
+            <div className="min-w-0 flex-1">
+              <div className="inline-ic text-[12.5px] font-medium text-white md:text-[14px]"><Icon name="lock" className="h-3.5 w-3.5" />You must be here to post.</div>
+              <p className="mt-0.5 truncate text-[11px] text-fog md:mt-1 md:whitespace-normal md:text-[12px]">
+                {pos ? `You're ${fmtKm(dist!)} away${pos.source === 'teleport' ? ' (teleported)' : ''}.` : 'Verify your location to post OPINIONS, notes and jobs here.'}
+              </p>
+            </div>
+            <div className="flex shrink-0 gap-1.5 md:mt-3 md:justify-center md:gap-2">
               {!pos && geo !== 'denied' && geo !== 'unavailable' && (
-                <button className="btn-ghost text-[13px]" onClick={() => locate()}>
-                  {geo === 'asking' ? 'Locating…' : 'Verify location'}
+                <button className="btn-ghost !px-2.5 !py-1.5 text-[12px] md:!px-4 md:!py-2 md:text-[13px]" onClick={() => locate()}>
+                  {geo === 'asking' ? 'Locating…' : 'Verify'}
                 </button>
               )}
-              <button className="btn-ghost text-[13px]" onClick={teleportHere}>
-                Teleport here · demo
+              <button className="btn-ghost !px-2.5 !py-1.5 text-[12px] md:!px-4 md:!py-2 md:text-[13px]" onClick={teleportHere}>
+                Teleport · demo
               </button>
             </div>
           </div>
         )}
         {err && <p className="mt-2 text-[12px] text-ember">{err}</p>}
-        <p className="mt-2 mb-1 text-[10px] text-white/25">
-          {tab === 'memory' ? <span className="text-white/[.18]">1 per hex · 3 a day · camera only</span> : tab === 'job' ? 'Paid peer-to-peer in USDC through escrow. Anyone can take a funded job; you must be here to post one.' : 'Your hex is checked on-device and again on the server.'}
+        <p className="mt-1.5 mb-1 hidden text-[10px] text-white/25 md:block">
+          {tab === 'event' ? 'Anyone can host. Public events show on the map and in the calendar.' : tab === 'memory' ? <span className="text-white/[.18]">1 per hex · 3 a day · camera only</span> : tab === 'job' ? 'Paid peer-to-peer in USDC through escrow. Anyone can take a funded job; you must be here to post one.' : 'Your hex is checked on-device and again on the server.'}
         </p>
       </div>
 
@@ -351,13 +397,14 @@ export default function HexSheet() {
           onSave={async (img) => {
             if (!pos) {
               setCamera(false)
-              return setErr('Turn on location first (📍), so the memory is pinned to where you stand.')
+              return setErr('Turn on location first, so the memory is pinned to where you stand.')
             }
             setBusy(true)
             const r = await saveMemory({ cell, lat: pos.lat, lng: pos.lng, handle: me.handle, avatar: me.avatar, ...img })
             setBusy(false)
             if (!r.ok) {
               setCamera(false)
+              if (r.reason === 'sign_in') s().setAuthOpen(true)
               return setErr(
                 r.reason === 'hex_limit' ? 'You already saved a memory in this hex.'
                 : r.reason === 'daily_limit' ? 'That’s 3 memories today. Back tomorrow.'
@@ -413,7 +460,7 @@ export default function HexSheet() {
         </div>,
           document.body,
         )}
-    </Panel>
+    </HexPanel>
   )
 }
 

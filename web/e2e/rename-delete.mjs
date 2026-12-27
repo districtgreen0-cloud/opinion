@@ -12,13 +12,14 @@ const open = async (name) => {
     const e = `${n}${Date.now()}@example.com`
     const s = await j('/api/auth/email/start', { email: e, intent: 'signup' })
     const a = (await j('/api/auth/email/verify', { email: e, code: s.devCode })).account
-    await j('/api/opinion', { text: 'first opinion so normal posting is unlocked', cell: '8a194ad3246ffff' })
+    await j('/api/opinion', { text: 'first opinion so normal posting is unlocked', cell: '8b194ad3246cfff' })
     return a.handle
   }, name)
-  await p.reload(); await p.waitForFunction(() => window.__map?.loaded(), null, { timeout: 120000 }); await p.waitForTimeout(2500)
+  await p.reload(); await p.waitForFunction(() => window.__map?.loaded(), null, { timeout: 120000 }); await p.evaluate(() => { const s = window.__store.getState(); if (!s.entered) s.openCity(s.city) }); await p.waitForTimeout(4000)
   return { p, handle }
 }
 const A = await open('rita'), B = await open('sam')
+process.on('uncaughtException', async (e) => { console.log('FAILED:', e.message.split('\n')[0]); await A.p.screenshot({ path: '/private/tmp/claude-501/s/595686217560/scratchpad/rd-fail.png' }).catch(() => {}); process.exit(1) })
 const sheet = A.p.locator('section').first()
 const tag = Date.now().toString(36).slice(-5)
 // ── posts in A's hex (before renaming, so we can see the name follow)
@@ -51,7 +52,7 @@ R.takenMsg = await A.p.getByText('That username is taken').count()
 const fresh = 'rita.new_' + tag
 await field.fill(fresh); await save.click(); await A.p.waitForTimeout(1500)
 R.savedMsg = await A.p.getByText('Saved ✓').count()
-await A.p.reload(); await A.p.waitForFunction(() => window.__map?.loaded(), null, { timeout: 120000 }); await A.p.waitForTimeout(2500)
+await A.p.reload(); await A.p.waitForFunction(() => window.__map?.loaded(), null, { timeout: 120000 }); await A.p.evaluate(() => { const s = window.__store.getState(); if (!s.entered) s.openCity(s.city) }); await A.p.waitForTimeout(4000)
 R.afterReload = await A.p.evaluate(() => [window.__store.getState().account.handle, window.__store.getState().me.handle].join(' '))
 await A.p.waitForTimeout(1500)
 sv = await server(); R.oldPostsRenamed = sv.posts.every((c) => c.handle === '@' + fresh)

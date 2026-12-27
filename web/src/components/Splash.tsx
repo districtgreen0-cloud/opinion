@@ -1,57 +1,109 @@
-import { useEffect, useRef } from 'react'
+import { useLayoutEffect, useMemo, useRef } from 'react'
 import gsap from 'gsap'
 import { useStore } from '../store'
-import type { buildGlobe } from './splashGlobe'
-
-const MIN_MS = 3600 // the intro always gets this long…
-const MAX_MS = 10000 // …and never waits longer than this for the map
 import { reduced } from './bits'
+
+const MIN_MS = 4600 // the intro always plays this long…
+const MAX_MS = 10000 // …and never waits longer than this for the map
+
+// OPINION logo gradient
+const STOPS: [number, number, number][] = [
+  [0x99, 0x45, 0xff],
+  [0x4e, 0x8b, 0xc4],
+  [0x14, 0xf1, 0x95],
+]
+const grad = (t: number) => {
+  const k = Math.min(1, Math.max(0, t)) * (STOPS.length - 1)
+  const i = Math.min(STOPS.length - 2, Math.floor(k))
+  const f = k - i
+  const a = STOPS[i]!
+  const b = STOPS[i + 1]!
+  return `rgb(${a.map((v, j) => Math.round(v + (b[j]! - v) * f)).join(',')})`
+}
+
+/** read once per page load (not per effect run: StrictMode runs effects twice) */
+const SEEN = (() => {
+  try {
+    const v = sessionStorage.getItem('opinion:splash') === '1' && !location.search.includes('intro')
+    sessionStorage.setItem('opinion:splash', '1')
+    return v
+  } catch {
+    return false
+  }
+})()
+
+type Hex = { x: number; y: number; d: number; c: string; lit: boolean }
+
+/** A honeycomb with gaps: pointy-top hexes kept where a soft noise field is high, so it breaks into clusters. */
+function buildHexes(w: number, h: number) {
+  const r = Math.max(26, Math.min(44, Math.min(w, h) / 13)) // hex radius
+  const dx = Math.sqrt(3) * r
+  const dy = 1.5 * r
+  const seed = Math.random() * 100
+  const noise = (x: number, y: number) =>
+    Math.sin(x * 0.011 + seed) * 0.5 + Math.sin(y * 0.014 - seed * 0.7) * 0.4 + Math.sin((x + y) * 0.007 + seed * 1.3) * 0.6 + Math.sin((x - y) * 0.019 + seed * 2.1) * 0.25
+  const cx = w / 2
+  const cy = h / 2
+  const maxD = Math.hypot(cx, cy)
+  const hexes: Hex[] = []
+  for (let row = -1, y = -r; y < h + r * 2; row++, y += dy) {
+    for (let x = (row & 1 ? dx / 2 : 0) - dx; x < w + dx; x += dx) {
+      const d = Math.hypot(x - cx, y - cy) / maxD
+      // keep the middle a little clearer for the word, and drop ~40% elsewhere into gaps
+      if (noise(x, y) < -0.15 + (d < 0.22 ? 0.45 : 0)) continue
+      hexes.push({ x, y, d, c: grad((x / w) * 0.75 + (y / h) * 0.25), lit: Math.random() < 0.16 })
+    }
+  }
+  const pts = Array.from({ length: 6 }, (_, i) => {
+    const a = (Math.PI / 180) * (60 * i - 90)
+    const rr = r * 0.88 // the gap between neighbours
+    return `${(Math.cos(a) * rr).toFixed(1)},${(Math.sin(a) * rr).toFixed(1)}`
+  }).join(' ')
+  return { hexes, pts }
+}
 
 export default function Splash() {
   const done = useStore((s) => s.splashDone)
   const finish = useStore((s) => s.finishSplash)
   const ref = useRef<HTMLDivElement>(null)
-  const canvas = useRef<HTMLCanvasElement>(null)
   const bar = useRef<HTMLDivElement>(null)
+  const size = useMemo(() => ({ w: window.innerWidth, h: window.innerHeight }), [])
+  const { hexes, pts } = useMemo(() => buildHexes(size.w, size.h), [size])
 
-  useEffect(() => {
-    let seen = false
-    try {
-      seen = sessionStorage.getItem('opinion:splash') === '1'
-      sessionStorage.setItem('opinion:splash', '1')
-    } catch {
-      /* storage blocked */
-    }
-    if (seen) {
+  useLayoutEffect(() => {
+    if (SEEN) {
       finish()
       return
     }
     const root = ref.current!
-    let globe: ReturnType<typeof buildGlobe> | null = null
-    let gone = false
-    // three.js arrives in its own chunk: the title paints at once, the globe fades in when it lands
-    if (!reduced())
-      import('./splashGlobe')
-        .then((m) => {
-          if (gone || !canvas.current) return
-          globe = m.buildGlobe(canvas.current)
-          gsap.fromTo(canvas.current, { opacity: 0, scale: 0.7 }, { opacity: 1, scale: 1, duration: 2.2, ease: 'expo.out' })
-        })
-        .catch(() => {
-          /* no WebGL / chunk failed → text-only intro */
-        })
     const q = gsap.utils.selector(root)
     const intro = gsap.timeline()
+    const pulses: gsap.core.Tween[] = []
+    const byDist = (_i: number, el: Element) => Number((el as SVGGElement).dataset.d) * 1.1
+
     if (!reduced()) {
+      // 1 · the honeycomb draws itself outward from the centre
       intro
-        .from(q('.sp-rings-wrap'), { opacity: 0, scale: 0.86, rotate: -25, transformOrigin: '50% 50%', duration: 2.4, ease: 'expo.out' }, 0.1)
-        .from(q('.sp-l'), { yPercent: 110, opacity: 0, filter: 'blur(12px)', duration: 1, ease: 'expo.out', stagger: 0.07 }, 0.3)
-        // the ON tumbles in and spins three full turns before landing
-        .fromTo(q('.sp-n'), { rotationY: -1080, rotationX: 40, yPercent: 120, opacity: 0, transformPerspective: 900 }, { rotationY: 0, rotationX: 0, yPercent: 0, opacity: 1, duration: 1.8, ease: 'expo.out' }, 0.6)
-        .from(q('.sp-tag span'), { yPercent: 100, opacity: 0, duration: 0.9, ease: 'expo.out', stagger: 0.05 }, 1.2)
-        .from(q('.sp-meta'), { opacity: 0, y: 10, duration: 0.8, ease: 'expo.out', stagger: 0.1 }, 1.6)
+        .fromTo(q('.hx'), { opacity: 0, scale: 0.4, transformOrigin: '50% 50%' }, { opacity: 1, scale: 1, duration: 0.9, ease: 'expo.out', stagger: byDist }, 0)
+        // 2 · random cells breathe in the logo colours
+        .add(() => {
+          q('.hx-lit .hx-f').forEach((el, i) => {
+            pulses.push(
+              gsap.fromTo(el, { opacity: 0 }, { opacity: 0.85, duration: 0.7 + Math.random() * 0.6, ease: 'sine.inOut', yoyo: true, repeat: -1, repeatDelay: 0.2 + Math.random() * 0.8, delay: (i % 7) * 0.18 + Math.random() * 0.4 }),
+            )
+          })
+        }, 0.6)
+        // 3 · one colour wave rolls out from the centre through every cell
+        .to(q('.hx-f'), { keyframes: [{ opacity: 0.7, duration: 0.35, ease: 'power2.out' }, { opacity: 0, duration: 0.9, ease: 'power2.in' }], stagger: byDist }, 2.0)
+        .to(q('.hx-s'), { keyframes: [{ stroke: 'rgba(255,255,255,.55)', duration: 0.35 }, { stroke: 'rgba(255,255,255,.28)', duration: 0.9 }], stagger: byDist }, 2.0)
+        // 4 · the field settles back and OPINION lands in the middle
+        .to(q('.hx-field'), { opacity: 0.55, duration: 0.8, ease: 'power2.out' }, 3.0)
+        .fromTo(q('.sp-l'), { opacity: 0, y: 30, filter: 'blur(14px)' }, { opacity: 1, y: 0, filter: 'blur(0px)', duration: 1.1, ease: 'expo.out', stagger: 0.06 }, 3.0)
+        .fromTo(q('.sp-glow'), { opacity: 0, scale: 0.6 }, { opacity: 1, scale: 1, duration: 1.4, ease: 'expo.out' }, 3.1)
+        .fromTo(q('.sp-meta'), { opacity: 0 }, { opacity: 1, duration: 0.6 }, 3.6)
     }
-    // the bar fills over MIN_MS, then waits for the map tiles + 3D city
+
+    // the bar fills over MIN_MS, then waits for the map
     const t0 = performance.now()
     gsap.to(bar.current, { scaleX: 0.86, duration: MIN_MS / 1000, ease: 'power2.out' })
     let exiting = false
@@ -62,11 +114,9 @@ export default function Splash() {
       gsap
         .timeline({ onComplete: finish })
         .to(bar.current, { scaleX: 1, duration: 0.3, ease: 'power2.out' })
-        .to(q('.sp-text'), { y: -40, opacity: 0, filter: 'blur(14px)', duration: 0.8, ease: 'power3.in' }, 0.15)
-        .to(globe?.state ?? {}, { dive: 1, speed: 6, duration: 1.4, ease: 'power3.in' }, 0.15)
-        .to(canvas.current, { opacity: 0, scale: 1.6, duration: 1.2, ease: 'power3.in' }, 0.35)
-        .to(q('.sp-rings-wrap'), { opacity: 0, scale: 3.2, transformOrigin: '50% 50%', duration: 0.9, ease: 'power2.in' }, 0.2)
-        .to(root, { opacity: 0, duration: 0.6, ease: 'power2.inOut' }, 1.0)
+        .to(q('.sp-text'), { scale: 1.08, opacity: 0, filter: 'blur(12px)', duration: 0.8, ease: 'power3.in' }, 0.15)
+        .to(q('.hx-field'), { scale: 1.5, opacity: 0, transformOrigin: '50% 50%', duration: 1.1, ease: 'power3.in' }, 0.1)
+        .to(root, { opacity: 0, duration: 0.6, ease: 'power2.inOut' }, 0.7)
     }
     const poll = setInterval(() => {
       const el = performance.now() - t0
@@ -74,59 +124,36 @@ export default function Splash() {
     }, 150)
     root.addEventListener('click', exit)
     return () => {
-      gone = true
       clearInterval(poll)
       intro.kill()
-      globe?.dispose()
+      pulses.forEach((p) => p.kill())
     }
   }, [finish])
 
   if (done) return null
-  const tagline = 'Share your own, help world, make friends, get rewarded'
   return (
     <div ref={ref} className="force-dark fixed inset-0 z-50 overflow-hidden bg-black" role="presentation">
-      {/* HUD compass rings: same as useopinion.io (Solana gradient) */}
-      <div aria-hidden className="sp-rings-wrap pointer-events-none absolute inset-0 overflow-hidden">
-      <svg viewBox="-500 -500 1000 1000" className="sp-rings absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2">
-        <defs>
-          <linearGradient id="spSolRing" gradientUnits="userSpaceOnUse" x1="-480" y1="-480" x2="480" y2="480">
-            <stop offset="0" stopColor="#9945FF" />
-            <stop offset=".5" stopColor="#7A6BFF" />
-            <stop offset="1" stopColor="#14F195" />
-          </linearGradient>
-        </defs>
-        <g className="ring r1"><circle r="330" /><circle r="330" className="ticks" /></g>
-        <g className="ring r2"><circle r="392" className="dash" /><path d="M -392 0 A 392 392 0 0 1 -277 -277" className="arc" /><path d="M 392 0 A 392 392 0 0 1 277 277" className="arc" /></g>
-        <g className="ring r4"><circle className="faint" r="420" />
-          <line x1="0.0" y1="-404.0" x2="0.0" y2="-420.0" /><line x1="70.4" y1="-399.5" x2="71.8" y2="-407.3" /><line x1="138.8" y1="-381.2" x2="141.5" y2="-388.7" /><line x1="202.0" y1="-349.9" x2="210.0" y2="-363.7" /><line x1="260.8" y1="-310.8" x2="265.9" y2="-316.8" /><line x1="310.8" y1="-260.8" x2="316.8" y2="-265.9" /><line x1="349.9" y1="-202.0" x2="363.7" y2="-210.0" /><line x1="381.2" y1="-138.8" x2="388.7" y2="-141.5" /><line x1="399.5" y1="-70.4" x2="407.3" y2="-71.8" /><line x1="404.0" y1="-0.0" x2="420.0" y2="-0.0" /><line x1="399.5" y1="70.4" x2="407.3" y2="71.8" /><line x1="381.2" y1="138.8" x2="388.7" y2="141.5" /><line x1="349.9" y1="202.0" x2="363.7" y2="210.0" /><line x1="310.8" y1="260.8" x2="316.8" y2="265.9" /><line x1="260.8" y1="310.8" x2="265.9" y2="316.8" /><line x1="202.0" y1="349.9" x2="210.0" y2="363.7" /><line x1="138.8" y1="381.2" x2="141.5" y2="388.7" /><line x1="70.4" y1="399.5" x2="71.8" y2="407.3" /><line x1="0.0" y1="404.0" x2="0.0" y2="420.0" /><line x1="-70.4" y1="399.5" x2="-71.8" y2="407.3" /><line x1="-138.8" y1="381.2" x2="-141.5" y2="388.7" /><line x1="-202.0" y1="349.9" x2="-210.0" y2="363.7" /><line x1="-260.8" y1="310.8" x2="-265.9" y2="316.8" /><line x1="-310.8" y1="260.8" x2="-316.8" y2="265.9" /><line x1="-349.9" y1="202.0" x2="-363.7" y2="210.0" /><line x1="-381.2" y1="138.8" x2="-388.7" y2="141.5" /><line x1="-399.5" y1="70.4" x2="-407.3" y2="71.8" /><line x1="-404.0" y1="0.0" x2="-420.0" y2="0.0" /><line x1="-399.5" y1="-70.4" x2="-407.3" y2="-71.8" /><line x1="-381.2" y1="-138.8" x2="-388.7" y2="-141.5" /><line x1="-349.9" y1="-202.0" x2="-363.7" y2="-210.0" /><line x1="-310.8" y1="-260.8" x2="-316.8" y2="-265.9" /><line x1="-260.8" y1="-310.8" x2="-265.9" y2="-316.8" /><line x1="-202.0" y1="-349.9" x2="-210.0" y2="-363.7" /><line x1="-138.8" y1="-381.2" x2="-141.5" y2="-388.7" /><line x1="-70.4" y1="-399.5" x2="-71.8" y2="-407.3" />
-          <text className="cl-card" x="0.0" y="-440.0" transform="rotate(0 0.0 -440.0)">N</text><text className="cl-deg" x="220.0" y="-381.1" transform="rotate(30 220.0 -381.1)">030</text><text className="cl-deg" x="381.1" y="-220.0" transform="rotate(60 381.1 -220.0)">060</text><text className="cl-card" x="440.0" y="-0.0" transform="rotate(90 440.0 -0.0)">E</text><text className="cl-deg" x="381.1" y="220.0" transform="rotate(120 381.1 220.0)">120</text><text className="cl-deg" x="220.0" y="381.1" transform="rotate(150 220.0 381.1)">150</text><text className="cl-card" x="0.0" y="440.0" transform="rotate(180 0.0 440.0)">S</text><text className="cl-deg" x="-220.0" y="381.1" transform="rotate(210 -220.0 381.1)">210</text><text className="cl-deg" x="-381.1" y="220.0" transform="rotate(240 -381.1 220.0)">240</text><text className="cl-card" x="-440.0" y="0.0" transform="rotate(270 -440.0 0.0)">W</text><text className="cl-deg" x="-381.1" y="-220.0" transform="rotate(300 -381.1 -220.0)">300</text><text className="cl-deg" x="-220.0" y="-381.1" transform="rotate(330 -220.0 -381.1)">330</text>
-        </g>
-        <g className="ring r3"><circle r="460" className="ticks fine" /><circle className="faint" r="472" /><path d="M 460 0 A 460 460 0 0 1 325 325" className="arc" /><path d="M -460 0 A 460 460 0 0 1 -325 -325" className="arc" /></g>
-        <g><line x1="-490" y1="0" x2="-440" y2="0" /><line x1="440" y1="0" x2="490" y2="0" /><line x1="0" y1="-490" x2="0" y2="-440" /><line x1="0" y1="440" x2="0" y2="490" /></g>
+      <svg aria-hidden className="hx-field pointer-events-none absolute inset-0 h-full w-full" viewBox={`0 0 ${size.w} ${size.h}`} preserveAspectRatio="xMidYMid slice">
+        {hexes.map((hx, i) => (
+          <g key={i} className={`hx ${hx.lit ? 'hx-lit' : ''}`} data-d={hx.d.toFixed(3)} transform={`translate(${hx.x.toFixed(1)} ${hx.y.toFixed(1)})`}>
+            <polygon className="hx-f" points={pts} fill={hx.c} opacity={0} />
+            <polygon className="hx-s" points={pts} fill="none" stroke="rgba(255,255,255,.28)" strokeWidth={2} strokeLinejoin="round" />
+          </g>
+        ))}
       </svg>
-      </div>
-      <canvas ref={canvas} aria-hidden className="absolute inset-0 h-full w-full" />
       <div className="sp-text pointer-events-none relative flex h-full flex-col items-center justify-center px-6 text-center">
-        <h1 className="font-display flex justify-center text-[15vw] leading-[0.9] font-bold tracking-[-0.06em] text-white [text-shadow:0_0_50px_rgba(0,0,0,.9)] md:text-[150px]">
-          {'OPINI'.split('').map((l, i) => (
-            <span key={i} className="sp-l inline-block">
+        <div aria-hidden className="sp-glow absolute h-[38vmin] w-[80vmin] rounded-full bg-black blur-3xl" />
+        <h1 className="relative flex justify-center text-[17vw] leading-none font-bold tracking-[-0.045em] text-white md:text-[140px]" style={{ fontFamily: "'DM Sans', Inter, system-ui, sans-serif" }}>
+          {['O', 'P', 'I', 'N', 'I', 'ON'].map((l, i) => (
+            <span key={i} className={`sp-l inline-block ${i === 5 ? 'bg-gradient-to-r from-[#9945FF] via-[#4E8BC4] to-[#14F195] bg-clip-text text-transparent' : ''}`}>
               {l}
             </span>
           ))}
-          <span className="sp-n inline-block">ON</span>
         </h1>
-        <p className="sp-tag mt-5 flex max-w-[640px] flex-wrap justify-center gap-x-[0.3em] overflow-hidden text-[18px] leading-snug font-medium text-white/90 [text-shadow:0_0_24px_#000] md:text-[26px]">
-          {tagline.split(' ').map((w, i) => (
-            <span key={i} className="inline-block">
-              {w}
-            </span>
-          ))}
-        </p>
-        <div className="sp-meta mt-10 w-[220px]">
+        <div className="sp-meta relative mt-8 w-[160px]">
           <div className="h-px w-full overflow-hidden bg-white/10">
-            <div ref={bar} className="h-full origin-left scale-x-0 bg-white" />
+            <div ref={bar} className="h-full origin-left scale-x-0 bg-white/70" />
           </div>
-          <div className="mt-2.5 font-mono text-[10px] tracking-[0.28em] text-white/45 uppercase">Loading the world</div>
         </div>
       </div>
     </div>

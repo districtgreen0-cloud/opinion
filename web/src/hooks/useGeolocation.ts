@@ -53,7 +53,6 @@ export function geoReason(code: number | 'insecure' | 'unsupported'): string {
 
 function onFix(p: GeolocationPosition, first: { v: boolean }, resolve: (ok: boolean) => void) {
   const st = useStore.getState()
-  if (st.nav?.simulate) return // the ride simulator is driving the dot
   st.setGeoStatus('granted')
   st.setGeoError(null)
   st.setGeoAcc(Math.round(p.coords.accuracy))

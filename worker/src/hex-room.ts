@@ -183,6 +183,32 @@ export class HexRoom extends DurableObject<Env> {
     return ids;
   }
 
+  /** RPC (admin, hex-size change): every stored row, raw. */
+  exportAll(): Record<string, unknown>[] {
+    return this.ctx.storage.sql.exec("SELECT * FROM comments ORDER BY created_at ASC, rowid ASC").toArray() as Record<string, unknown>[];
+  }
+
+  /** RPC (admin, hex-size change): copy rows from another room into this one under `cell`. Idempotent (existing ids are kept). */
+  importRows(rows: Record<string, unknown>[], cell: string): number {
+    const sql = this.ctx.storage.sql;
+    const cols = new Set(sql.exec<{ name: string }>("PRAGMA table_info(comments)").toArray().map((c) => c.name));
+    let n = 0;
+    for (const r of rows) {
+      const keys = Object.keys(r).filter((k) => cols.has(k));
+      const vals = keys.map((k) => (k === "cell" ? cell : (r[k] as SqlStorageValue)));
+      const before = sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM comments WHERE id = ?", r.id as string).one().n;
+      if (before) continue;
+      sql.exec(`INSERT INTO comments (${keys.join(", ")}) VALUES (${keys.map(() => "?").join(", ")})`, ...vals);
+      n++;
+    }
+    return n;
+  }
+
+  /** RPC (admin, hex-size change): empty this room after its rows were moved. */
+  clearAll(): void {
+    this.ctx.storage.sql.exec("DELETE FROM comments");
+  }
+
   /** WebSocket upgrade (Hibernation API). */
   async fetch(request: Request): Promise<Response> {
     if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {

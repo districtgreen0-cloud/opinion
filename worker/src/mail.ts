@@ -12,6 +12,7 @@ declare global {
     MAIL_FROM_HELLO?: string;
     MAIL_REPLY_TO?: string;
     APP_URL?: string;
+    RESEND_API_KEY?: string; // secret: when set, mail goes through Resend (free tier: any recipient), Cloudflare is the fallback
   }
 }
 
@@ -22,7 +23,31 @@ export function parseFrom(v: string): string | EmailAddress {
   return m && m[1] ? { email: m[2]!.trim(), name: m[1].replace(/^"|"$/g, "") } : m ? m[2]!.trim() : v.trim();
 }
 
-export const emailConfigured = (env: Env) => Boolean(env.EMAIL) && !/@example\.com\b/i.test(env.EMAIL_FROM);
+export const emailConfigured = (env: Env) => Boolean(env.EMAIL || env.RESEND_API_KEY) && !/@example\.com\b/i.test(env.EMAIL_FROM);
+
+const b64 = (u: Uint8Array) => {
+  let s = "";
+  for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode(...u.subarray(i, i + 0x8000));
+  return btoa(s);
+};
+
+/** Resend REST API (https://resend.com/docs/api-reference/emails/send-email). Throws on a non-2xx answer. */
+async function sendResend(env: Env, msg: MailMessage, html: string) {
+  const r = await fetch("https://api.resend.com/emails", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      from: msg.from ?? env.EMAIL_FROM,
+      to: [msg.to],
+      subject: msg.subject,
+      text: msg.text,
+      html,
+      ...(msg.replyTo ? { reply_to: msg.replyTo } : {}),
+      ...(msg.attachments?.length ? { attachments: msg.attachments.map((a) => ({ filename: a.filename, content: b64(a.content), content_type: a.type })) } : {}),
+    }),
+  });
+  if (!r.ok) throw new Error(`resend_${r.status}: ${(await r.text()).slice(0, 300)}`);
+}
 
 export interface MailMessage {
   to: string;
@@ -31,18 +56,40 @@ export interface MailMessage {
   html: string;
   from?: string; // "Name <addr>"; defaults to EMAIL_FROM
   replyTo?: string;
+  attachments?: { filename: string; type: string; content: Uint8Array }[]; // e.g. the Apple Wallet pass
 }
 
 /** Sends one message. Returns false when mail is not configured; throws on a delivery error (callers decide). */
+/**
+ * Every OPINION email opens with the animated logo (web/public/brand/opinion-logo.gif, 240 px shown at 72 px).
+ * Added here once so all mails — codes, welcome, tickets, invites, host and draw notices — carry it.
+ */
+export function withLogo(html: string, env: Env): string {
+  if (html.includes("/brand/opinion-logo.gif")) return html;
+  const src = `${(env.APP_URL || "https://app.useopinion.io").replace(/\/$/, "")}/brand/opinion-logo.gif`;
+  const logo = `<div style="text-align:center;padding:4px 0 18px"><img src="${src}" width="72" height="72" alt="OPINION" style="display:inline-block;width:72px;height:72px;border:0;outline:none;border-radius:18px"></div>`;
+  return /<body[^>]*>/i.test(html) ? html.replace(/(<body[^>]*>)/i, `$1${logo}`) : logo + html;
+}
+
 export async function sendMail(env: Env, msg: MailMessage): Promise<boolean> {
   if (!emailConfigured(env)) return false;
+  if (env.RESEND_API_KEY) {
+    try {
+      await sendResend(env, msg, msg.html ? withLogo(msg.html, env) : msg.html);
+      return true;
+    } catch (e) {
+      console.error(JSON.stringify({ msg: "resend_failed", error: String(e) }));
+      if (!env.EMAIL) throw e; // Cloudflare below still reaches the account's verified addresses on the free plan
+    }
+  }
   await env.EMAIL.send({
     to: msg.to,
     from: parseFrom(msg.from ?? env.EMAIL_FROM),
     ...(msg.replyTo ? { replyTo: parseFrom(msg.replyTo) } : {}),
     subject: msg.subject,
     text: msg.text,
-    html: msg.html,
+    html: msg.html ? withLogo(msg.html, env) : msg.html,
+    ...(msg.attachments?.length ? { attachments: msg.attachments.map((a) => ({ disposition: "attachment" as const, filename: a.filename, type: a.type, content: a.content })) } : {}),
   });
   return true;
 }

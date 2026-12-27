@@ -35,7 +35,7 @@ export default function RewardsPanel() {
         </div>
       </div>
 
-      <h3 className="mt-6 mb-2 text-[11px] tracking-[0.2em] text-fog uppercase">Past epochs</h3>
+      <h3 className="sec-h">Past epochs</h3>
       <div className="space-y-2">
         {epochs.slice(1).map((e) => {
           const done = claimed.includes(e.n)

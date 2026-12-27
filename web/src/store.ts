@@ -9,18 +9,17 @@ import type { Footprint } from './lib/timeline'
 import type { Account } from './lib/auth'
 import type { Consent } from './lib/earn'
 import type { LngLat, NavMode, Route } from './lib/route'
-import type { SimSize } from './lib/sim'
 import { LIVE } from './lib/api'
 import { acceptFriend, fetchFriends, removeFriendLink, requestFriend, type ServerLink } from './lib/friends'
 
 export type HomeFilter = 'all' | 'event' | 'sport' | 'topic' | 'note' | 'job'
 export type Tab = 'explore' | 'events' | 'crews' | 'market' | 'chat' | 'rewards' | 'account'
-export type Lighting = 'midnight' | 'neon' | 'dusk'
+export type Lighting = 'grey'
 export type ThemePref = 'dark' | 'light' | 'system'
 export type Toast = { id: string; text: string; tone?: 'ember' | 'violet' | 'mint' }
 export type FriendLink = { avatar: string; status: 'pending' | 'friends' | 'incoming'; since: number } // incoming = they asked you
 export type ProfileRef = { handle: string; avatar: string; x?: number; y?: number }
-export type Nav = { dest: LngLat; name: string; mode: NavMode; route: Route | null; status: 'routing' | 'active' | 'error'; follow: boolean; simulate: boolean; key: number }
+export type Nav = { dest: LngLat; name: string; mode: NavMode; route: Route | null; status: 'routing' | 'active' | 'error'; follow: boolean; key: number }
 export type Pos = { lat: number; lng: number; source: 'gps' | 'teleport' }
 
 type State = {
@@ -37,11 +36,11 @@ type State = {
   entered: boolean
   pickerOpen: boolean
   mapReady: boolean
-  /** user-load simulation on the map (visual only) */
-  sim: SimSize | null
-  setSim: (s: SimSize | null) => void
   /** live device location (continuous GPS while on) */
   tracking: boolean
+  /** OSM cycleways + bike-designated roads drawn as thin purple lines */
+  bikeLanes: boolean
+  setBikeLanes: (v: boolean) => void
   geoAcc: number | null
   geoError: string | null // why the last location attempt failed (human text)
   setGeoError: (m: string | null) => void
@@ -153,8 +152,8 @@ type State = {
   setHexCounts: (c: Record<string, number>) => void
   removeComments: (ids: string[]) => void
   upsertPost: (c: Comment) => void
-  hexTab: 'topic' | 'note' | 'job' | 'memory'
-  setHexTab: (t: 'topic' | 'note' | 'job' | 'memory') => void
+  hexTab: 'topic' | 'note' | 'job' | 'memory' | 'event'
+  setHexTab: (t: 'topic' | 'note' | 'job' | 'memory' | 'event') => void
   marketTab: 'jobs' | 'tickets' | 'cards'
   homeFilter: HomeFilter
   setHomeFilter: (f: HomeFilter) => void
@@ -214,7 +213,7 @@ const seeded = (city: City) => {
 export const useStore = create<State>((set, get) => ({
   city: initialCity,
   tab: 'explore',
-  lighting: load('lighting', 'midnight'),
+  lighting: 'grey', // single dark-grey map (Midnight / Neon / Dusk removed)
   themePref: load<ThemePref>('theme', 'dark'),
   ui: document.documentElement.dataset.theme === 'light' ? 'light' : 'dark',
   setThemePref: (themePref) => {
@@ -223,18 +222,15 @@ export const useStore = create<State>((set, get) => ({
   },
   setUi: (ui) => set({ ui }),
   splashDone: false,
-  entered: (() => {
-    try {
-      return localStorage.getItem('opinion:entered') === '1' || sessionStorage.getItem('opinion:entered') === '1'
-    } catch {
-      return false
-    }
-  })(),
+  entered: false, // every visit opens on the world view
   pickerOpen: false,
   mapReady: false,
-  sim: null,
-  setSim: (sim) => set({ sim }),
   tracking: load('tracking', false),
+  bikeLanes: load('bikeLanes', false),
+  setBikeLanes: (bikeLanes) => {
+    save('bikeLanes', bikeLanes)
+    set({ bikeLanes })
+  },
   geoAcc: null,
   geoError: null,
   setGeoError: (geoError) => set({ geoError }),
@@ -255,7 +251,7 @@ export const useStore = create<State>((set, get) => ({
   navSearch: false,
   setNavSearch: (navSearch) => set({ navSearch }),
   startNav: (dest, name, mode) =>
-    set({ nav: { dest, name, mode: mode ?? load<NavMode>('navMode', 'foot'), route: null, status: 'routing', follow: true, simulate: false, key: Date.now() }, selectedCell: null, tab: 'explore', navSearch: false }),
+    set({ nav: { dest, name, mode: mode ?? load<NavMode>('navMode', 'foot'), route: null, status: 'routing', follow: true, key: Date.now() }, selectedCell: null, tab: 'explore', navSearch: false }),
   patchNav: (p) => {
     const nav = get().nav
     if (!nav) return
@@ -504,7 +500,8 @@ export const useStore = create<State>((set, get) => ({
     const visited = [...get().visited, cell]
     save('visited', visited)
     set({ visited })
-    get().award(25, 'hex discovered')
+    // while navigating, small hexes pass every few seconds: count the points quietly instead of covering the directions
+    get().award(25, get().nav ? undefined : 'hex discovered')
   },
   claim: (n) => {
     const claimed = [...get().claimed, n]

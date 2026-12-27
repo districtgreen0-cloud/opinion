@@ -3,17 +3,20 @@ import { useStore } from '../store'
 import { AVATARS } from '../lib/avatars'
 import { short } from '../lib/format'
 import type { Vibe } from '../lib/types'
-import { Avatar, Panel } from './bits'
+import { Avatar, Panel, Icon } from './bits'
 import { H3_AREA_LABEL } from '../lib/h3'
 import TimelineImport from './TimelineImport'
+import ProfileEditor from './ProfileEditor'
 import { logout, updateProfile, AUTH_DEMO } from '../lib/auth'
 import { disconnectWallet } from '../lib/wallet'
 import { Person } from './Profile'
+import { LIVE } from '../lib/api'
+import { apiUrl, coverCss, fetchMine, fetchTickets, useEvents, useTicket, type Ticket } from '../lib/userEvents'
 
-const VIBES: { id: Vibe; label: string }[] = [
-  { id: 'out', label: '🔥 Out tonight' },
-  { id: 'chill', label: '🌙 Chilling' },
-  { id: 'looking', label: '👀 Looking for plans' },
+const VIBES: { id: Vibe; label: string; icon: string }[] = [
+  { id: 'out', label: 'Out tonight', icon: 'flame' },
+  { id: 'chill', label: 'Chilling', icon: 'moon' },
+  { id: 'looking', label: 'Looking for plans', icon: 'eye' },
 ]
 
 export default function AccountPanel() {
@@ -39,9 +42,12 @@ export default function AccountPanel() {
       </div>
 
       <SignedIn />
+      <ProfileEditor />
+      <MyEvents />
+      <MyTickets />
       <Friends />
 
-      <h3 className="mt-6 mb-2 text-[11px] tracking-[0.2em] text-fog uppercase">Avatar</h3>
+      <h3 className="sec-h">Avatar</h3>
       <div className="grid grid-cols-8 gap-2">
         {AVATARS.map((a) => (
           <button key={a} onClick={() => pickAvatar(a)} aria-label={`Avatar ${a}`} className={`rounded-full transition ${me.avatar === a ? 'scale-110' : 'opacity-60 hover:opacity-100'}`}>
@@ -50,10 +56,11 @@ export default function AccountPanel() {
         ))}
       </div>
 
-      <h3 className="mt-6 mb-2 text-[11px] tracking-[0.2em] text-fog uppercase">Vibe</h3>
+      <h3 className="sec-h">Vibe</h3>
       <div className="flex flex-wrap gap-2">
         {VIBES.map((v) => (
           <button key={v.id} className="chip" data-on={me.vibe === v.id} onClick={() => setMe({ vibe: v.id })}>
+            <Icon name={v.icon} className="h-3.5 w-3.5" />
             {v.label}
           </button>
         ))}
@@ -222,7 +229,7 @@ function Friends() {
     <>
       {incoming.length > 0 && (
         <>
-          <h3 className="mt-6 mb-2 text-[11px] tracking-[0.2em] text-[#14f195] uppercase">
+          <h3 className="sec-h !text-[#14f195]">
             Friend requests <span className="num">{incoming.length}</span>
           </h3>
           <ul className="space-y-1.5" aria-label="Friend requests">
@@ -243,7 +250,7 @@ function Friends() {
           </ul>
         </>
       )}
-      <h3 className="mt-6 mb-2 text-[11px] tracking-[0.2em] text-fog uppercase">
+      <h3 className="sec-h">
         Friends <span className="num text-white/60">{list.filter(([, l]) => l.status === 'friends').length}</span>
       </h3>
       {list.length ? (
@@ -318,5 +325,102 @@ function LogOutFooter() {
     <button onClick={() => openAuth(true)} className="btn-ember mt-6 w-full text-[13.5px]">
       Log in / Sign up
     </button>
+  )
+}
+
+/** Profile → My events: everything you host (upcoming first, then past), tap to open the event page. */
+function MyEvents() {
+  const account = useStore((s) => s.account?.id)
+  const mine = useEvents((s) => s.mine)
+  const [all, setAll] = useState(false)
+  useEffect(() => {
+    fetchMine().then((l) => l && useEvents.getState().setMine(l))
+  }, [account])
+  const me = account ?? 'demo'
+  const now = Date.now()
+  const hosted = mine.filter((e) => e.hostId === me)
+  const upcoming = hosted.filter((e) => e.endsAt >= now && !e.cancelled).sort((a, b) => a.startsAt - b.startsAt)
+  const past = hosted.filter((e) => e.endsAt < now || e.cancelled).sort((a, b) => b.startsAt - a.startsAt)
+  const list = [...upcoming, ...past]
+  const shown = all ? list : list.slice(0, 4)
+  return (
+    <>
+      <div className="mt-6 mb-2 flex items-center justify-between">
+        <h3 className="sec-h !m-0 flex-1 pr-3">
+          My events <span className="num text-white/60">{hosted.length}</span>
+        </h3>
+        <button onClick={() => useEvents.getState().setCreateOpen(true)} className="inline-ic rounded-full px-2.5 py-1 text-[11.5px] text-white/80 ring-1 ring-white/15 hover:bg-white/10">
+          <Icon name="plus" className="h-3.5 w-3.5" />Create
+        </button>
+      </div>
+      {list.length === 0 ? (
+        <p className="rounded-2xl border hairline bg-white/[.02] p-3 text-[12.5px] text-fog">Events you host show up here.</p>
+      ) : (
+        <ul className="space-y-2">
+          {shown.map((e) => {
+            const old = e.endsAt < now || e.cancelled
+            return (
+              <li key={e.id}>
+                <button onClick={() => useEvents.getState().openDetail(e)} className={`flex w-full items-center gap-3 rounded-2xl border hairline bg-white/[.02] p-2.5 text-left transition hover:bg-white/[.05] ${old ? 'opacity-50' : ''}`}>
+                  <span className="h-12 w-12 shrink-0 rounded-xl" style={{ background: coverCss(e) }} />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-[14px] font-medium text-white">{e.title}</span>
+                    <span className="block truncate text-[11.5px] text-fog">
+                      {new Date(e.startsAt).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })} · {new Date(e.startsAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} · {e.lat === null ? 'Online' : e.venue}
+                    </span>
+                  </span>
+                  <span className={`shrink-0 text-[11px] ${e.cancelled ? 'text-[#ff8a8a]' : 'text-white/70'}`}>{e.cancelled ? 'Cancelled' : old ? 'Past' : <span className="inline-ic"><Icon name="users" className="h-3.5 w-3.5" draw={false} />{e.going}</span>}</span>
+                </button>
+              </li>
+            )
+          })}
+        </ul>
+      )}
+      {list.length > 4 && (
+        <button onClick={() => setAll((v) => !v)} className="mt-2 w-full text-center text-[12px] text-fog hover:text-white">
+          {all ? 'Show less' : `Show all ${list.length}`}
+        </button>
+      )}
+    </>
+  )
+}
+
+/** Profile → My tickets: every ticket you hold (approved events), tap for the QR + wallet buttons. */
+function MyTickets() {
+  const account = useStore((s) => s.account?.id)
+  const [list, setList] = useState<Ticket[] | null>(null)
+  useEffect(() => {
+    if (!LIVE || !account) return setList(null)
+    fetchTickets().then((r) => setList(r.ok ? r.data.tickets : []))
+  }, [account])
+  if (!list || list.length === 0) return null
+  const now = Date.now()
+  return (
+    <>
+      <h3 className="sec-h">
+        My tickets <span className="num text-white/60">{list.length}</span>
+      </h3>
+      <ul className="space-y-2">
+        {list.map((t) => {
+          const past = t.event.endsAt < now
+          return (
+            <li key={t.code}>
+              <button onClick={() => useTicket.getState().open(t.code)} className={`flex w-full items-center gap-3 rounded-2xl border hairline bg-white/[.02] p-2.5 text-left transition hover:bg-white/[.05] ${past ? 'opacity-50' : ''}`}>
+                <span className="grid h-12 w-12 shrink-0 place-items-center rounded-xl bg-white p-1">
+                  <img src={apiUrl(t.qr)} alt="" className="h-full w-full" loading="lazy" />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-[14px] font-medium text-white">{t.event.title}</span>
+                  <span className="block truncate text-[11.5px] text-fog">
+                    {new Date(t.event.startsAt).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })} · {new Date(t.event.startsAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} · {t.event.lat === null ? 'Online' : t.event.venue}
+                  </span>
+                </span>
+                <span className={`shrink-0 text-[11px] ${t.checkedInAt ? 'text-[#14f195]' : t.valid ? 'text-white/70' : 'text-[#ff8a8a]'}`}>{t.checkedInAt ? <span className="inline-ic"><Icon name="check" className="h-3.5 w-3.5" draw={false} />In</span> : t.valid ? <span className="inline-ic"><Icon name="ticket" className="h-3.5 w-3.5" draw={false} />Open</span> : 'Not valid'}</span>
+              </button>
+            </li>
+          )
+        })}
+      </ul>
+    </>
   )
 }

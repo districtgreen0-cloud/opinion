@@ -4,7 +4,7 @@ const OUT = new URL('./shots/', import.meta.url).pathname
 const b = await chromium.launch({ executablePath: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', headless: true, args: ['--use-angle=metal', '--ignore-gpu-blocklist'] })
 const p = await (await b.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 })).newPage()
 const errs = []; p.on('pageerror', (e) => errs.push(e.message)); p.on('console', (m) => m.type() === 'error' && !m.text().includes('createImageBitmap') && errs.push(m.text().slice(0, 140)))
-await p.goto('http://localhost:4701')
+await p.goto((process.argv[2] ?? 'http://localhost:4702'))
 await p.waitForTimeout(2600); await p.screenshot({ path: OUT + 'ldn-splash.png' })
 await p.waitForFunction(() => window.__map?.loaded(), null, { timeout: 120000 }); await p.waitForTimeout(7000)
 await p.screenshot({ path: OUT + 'ldn-somerset.png' })

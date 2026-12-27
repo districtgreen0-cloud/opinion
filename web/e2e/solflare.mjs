@@ -1,6 +1,6 @@
 // Solflare wallet connect: no extension → install + demo; with extension → connect → pill; iPhone → "Open in Solflare". Usage: node e2e/solflare.mjs [url]
 import { chromium, webkit, devices } from 'playwright-core'
-const URL_ = process.argv[2] ?? 'http://localhost:4701'
+const URL_ = process.argv[2] ?? 'http://localhost:4702'
 const OUT = new URL('./shots/', import.meta.url).pathname
 const errs = [], R = {}
 const init = () => { sessionStorage.setItem('opinion:splash', '1'); sessionStorage.setItem('opinion:entered', '1') }

@@ -10,6 +10,8 @@ import {
   pairKey,
   parseInvite,
   seal,
+  newSigningKey,
+  signRequest,
   type Identity,
   type PubJwk,
   type Wrapped,
@@ -17,6 +19,7 @@ import {
 import { HANDLES } from './data/mock'
 import { LIVE } from './lib/api'
 import { useStore } from './store'
+import { encodeRecord, isMissedFor, parseRecord, recordLabel, type CallRecord } from './lib/callRecord'
 
 // ── relay (live): the server stores public keys, room records with wrapped keys, and ciphertext. Nothing readable.
 const RAW = import.meta.env.VITE_API_URL as string | undefined
@@ -32,7 +35,23 @@ async function api<T>(path: string, init?: RequestInit): Promise<{ ok: true; dat
     return { ok: false, status: 0, error: 'network' }
   }
 }
+/** Mutating relay call, signed with this device's identity key (the relay refuses unsigned ones for upgraded keys). */
+async function signedApi<T>(me: Identity, path: string, method: 'POST' | 'PUT', body: unknown) {
+  const text = JSON.stringify(body)
+  const headers = await signRequest(me, method, `/api/zk${path}`, text)
+  return api<T>(path, { method, body: text, headers: { 'content-type': 'application/json', ...headers } })
+}
 const sockets = new Map<string, WebSocket>()
+let initFlight: { space: string; p: Promise<void> } | null = null
+
+/** Call signals (invite / offer / answer / ICE / hang-up), decrypted. Delivered live over the room socket, never stored. */
+export type Signal = { room: string; from: string; data: Record<string, unknown> }
+const signalListeners = new Set<(s: Signal) => void>()
+export const onSignal = (cb: (s: Signal) => void) => {
+  signalListeners.add(cb)
+  return () => void signalListeners.delete(cb)
+}
+const sigAad = (room: string, from: string, epoch: number, id: string) => `${room}|call|${from}|${epoch}|${id}`
 let poll: ReturnType<typeof setInterval> | null = null
 let booting = true
 
@@ -82,6 +101,17 @@ type State = {
   addMember: (roomId: string, fp: string) => Promise<void>
   removeMember: (roomId: string, fp: string) => Promise<void>
   send: (roomId: string, text: string) => Promise<void>
+  /** post a call-history entry (encrypted like any message) */
+  sendRecord: (roomId: string, rec: CallRecord) => Promise<void>
+  /** ask the relay to push-notify members who aren't in the app (call ringing / ended). Metadata only. */
+  pushNotify: (roomId: string, body: { kind: 'call' | 'end'; video?: boolean; to: string[]; call: string }) => Promise<void>
+  /** a room to open as soon as the chat panel is up (notification tap / deep link) */
+  openRoom: string | null
+  requestRoom: (id: string | null) => void
+  /** encrypt + relay a call signal to the other members of a room (live only) */
+  sendSignal: (roomId: string, data: Record<string, unknown>) => Promise<boolean>
+  /** is the live socket for this room open (calls ring over it) */
+  socketOpen: (roomId: string) => boolean
   myInvite: () => string
 }
 
@@ -206,7 +236,8 @@ export const useZk = create<State>((set, get) => {
   }
 
   /** a member we hold keys for writes a real encrypted message from *their* side */
-  const sendAs = async (roomId: string, author: Identity | null | undefined, text: string) => {
+  /** `push`: what the relay may tell offline members ('message' = "new message", 'missed' = "missed call", false = nothing). */
+  const sendAs = async (roomId: string, author: Identity | null | undefined, text: string, notify: 'message' | 'missed' | false = 'message') => {
     const s = get()
     const room = s.rooms.find((r) => r.id === roomId)
     if (!room || !author) return // identity not ready yet (first open) or a peer we hold no key for
@@ -216,7 +247,7 @@ export const useZk = create<State>((set, get) => {
     const w = await seal(key, text, msgAad(roomId, author.fp, room.epoch, id))
     const env: Envelope = { id, room: roomId, from: author.fp, epoch: room.epoch, ts: Date.now(), ...w }
     if (!LIVE) return push(env)
-    const r = await api<Envelope>(`/rooms/${roomId}/messages`, { method: 'POST', body: JSON.stringify({ envelope: env }) })
+    const r = await signedApi<Envelope>(author, `/rooms/${roomId}/messages`, 'POST', { envelope: env, push: notify })
     if (!r.ok) return void useStore.getState().toast(r.error === 'rate_limited' ? 'Slow down a little.' : r.error === 'not_a_member' ? 'You are no longer in this room.' : 'Message not sent. Check your connection.', 'ember')
     await push(r.data) // the relay's copy carries its timestamp
   }
@@ -256,7 +287,26 @@ export const useZk = create<State>((set, get) => {
     if (quiet) return
     const who = get().contacts.find((c) => c.fp === env.from)?.handle ?? 'Someone'
     const room = get().rooms.find((r) => r.id === env.room)
+    const rec = parseRecord(get().plain[env.id])
+    if (rec) {
+      if (isMissedFor(rec, false)) useStore.getState().toast(`${recordLabel(rec, false)} from ${who}${room?.kind === 'group' ? ` in ${room.name}` : ''}`, 'ember')
+      return
+    }
     useStore.getState().toast(room?.kind === 'group' ? `${who} in ${room.name}` : `New message from ${who}`, 'violet')
+  }
+  const openSignal = async (env: Envelope) => {
+    const s = get()
+    if (!s.me || env.from === s.me.fp) return
+    const room = s.rooms.find((r) => r.id === env.room)
+    if (!room || !room.members.includes(env.from)) return
+    const key = await keyFor(s, room, env.epoch, s.me)
+    if (!key) return
+    try {
+      const data = JSON.parse(await openText(key, env, sigAad(env.room, env.from, env.epoch, env.id))) as Record<string, unknown>
+      for (const cb of signalListeners) cb({ room: env.room, from: env.from, data })
+    } catch {
+      /* tampered / not for us */
+    }
   }
   const watch = (roomId: string) => {
     if (sockets.has(roomId) || sockets.size >= 30) return
@@ -266,13 +316,20 @@ export const useZk = create<State>((set, get) => {
       ws.onmessage = (ev) => {
         try {
           const m = JSON.parse(String(ev.data)) as { type: string; envelope?: Envelope; room?: ServerRoom }
-          if (m.type === 'msg' && m.envelope) ingest(m.envelope)
+          if (m.type === 'signal' && m.envelope) openSignal(m.envelope)
+          else if (m.type === 'msg' && m.envelope) ingest(m.envelope)
           else if (m.type === 'room' && m.room) m.room.members.includes(get().me?.fp ?? '') ? adopt(m.room).then(persist) : get().sync()
         } catch {
           /* not for us */
         }
       }
-      ws.onclose = () => sockets.delete(roomId) // the next sync reconnects
+      ws.onclose = () => {
+        sockets.delete(roomId)
+        // come back quickly: calls ring over this socket (the 20 s sync is the fallback)
+        setTimeout(() => {
+          if (get().me && get().rooms.some((r) => r.id === roomId)) watch(roomId)
+        }, 2500)
+      }
       ws.onerror = () => ws.close()
     } catch {
       /* sockets blocked: polling still delivers */
@@ -281,7 +338,7 @@ export const useZk = create<State>((set, get) => {
   const putRoom = async (room: Room) => {
     const { log: _log, ...record } = room
     void _log
-    return api<ServerRoom>(`/rooms/${room.id}`, { method: 'PUT', body: JSON.stringify({ room: record, by: get().me!.fp }) })
+    return signedApi<ServerRoom>(get().me!, `/rooms/${room.id}`, 'PUT', { room: record, by: get().me!.fp })
   }
 
   const scheduleReply = (roomId: string) => {
@@ -293,20 +350,7 @@ export const useZk = create<State>((set, get) => {
     setTimeout(() => sendAs(roomId, who, DEMO_LINES[Math.floor(Math.random() * DEMO_LINES.length)]), 1400 + Math.random() * 2600)
   }
 
-  return {
-    ready: false,
-    me: null,
-    contacts: [],
-    rooms: [],
-    envelopes: {},
-    plain: {},
-    activeRoom: null,
-    showCipher: false,
-    unread: {},
-    pending: null,
-    requestDm: (pending) => set({ pending }),
-
-    init: async (handle, avatar, accountId) => {
+  const initRun = async (handle: string, avatar: string, accountId?: string) => {
       const space = LIVE ? `${accountId ?? 'anon'}:` : ''
       if (get().ready && ns === space) return
       if (ns !== space) {
@@ -321,6 +365,7 @@ export const useZk = create<State>((set, get) => {
       let me = load<Identity | null>('id', null)
       if (!me) me = await newIdentity(handle, avatar)
       me = { ...me, handle, avatar }
+      if (!me.sig) me.sig = await newSigningKey() // identities from before request signing get one now
       save('id', me)
       let contacts = load<Contact[]>('contacts', [])
       const firstRun = !LIVE && contacts.length === 0
@@ -343,11 +388,37 @@ export const useZk = create<State>((set, get) => {
       }
       persist()
       if (LIVE) {
-        await api('/keys', { method: 'POST', body: JSON.stringify({ fp: me.fp, pub: me.pub, handle, avatar }) }) // public key only
+        await api('/keys', { method: 'POST', body: JSON.stringify({ fp: me.fp, pub: me.pub, sigPub: me.sig.pub, handle, avatar }) }) // public keys only
         await get().sync()
         if (poll) clearInterval(poll)
         poll = setInterval(() => document.visibilityState === 'visible' && get().sync(), 20_000)
       }
+    
+  }
+
+  return {
+    ready: false,
+    me: null,
+    contacts: [],
+    rooms: [],
+    envelopes: {},
+    plain: {},
+    activeRoom: null,
+    showCipher: false,
+    unread: {},
+    pending: null,
+    requestDm: (pending) => set({ pending }),
+
+    init: (handle, avatar, accountId) => {
+      // single flight per account: boot + sign-in can both call this at once, and two parallel runs on a fresh
+      // device would each mint an identity (the relay would then hand out the wrong key for this account)
+      const space = LIVE ? `${accountId ?? 'anon'}:` : ''
+      if (initFlight && initFlight.space === space) return initFlight.p
+      const p = initRun(handle, avatar, accountId).finally(() => {
+        if (initFlight?.p === p) initFlight = null
+      })
+      initFlight = { space, p }
+      return p
     },
 
     /** live: pull my rooms and any messages I missed, and keep a socket open on each room */
@@ -499,6 +570,30 @@ export const useZk = create<State>((set, get) => {
       await sendAs(roomId, me, body)
       if (!LIVE) scheduleReply(roomId) // demo peers answer; live people answer for themselves
     },
+
+    sendRecord: async (roomId, rec) => {
+      if (!LIVE) return
+      await sendAs(roomId, get().me, encodeRecord(rec), rec.k === 'missed' ? 'missed' : false)
+    },
+    pushNotify: async (roomId, body) => {
+      const me = get().me
+      if (!LIVE || !me || !body.to.length) return
+      await signedApi(me, `/rooms/${roomId}/notify`, 'POST', { from: me.fp, ...body })
+    },
+    openRoom: null,
+    requestRoom: (openRoom) => set({ openRoom }),
+    sendSignal: async (roomId, data) => {
+      const s = get()
+      const room = s.rooms.find((r) => r.id === roomId)
+      if (!LIVE || !room || !s.me) return false
+      const key = await keyFor(s, room, room.epoch, s.me)
+      if (!key) return false
+      const id = rid(16)
+      const w = await seal(key, JSON.stringify(data), sigAad(roomId, s.me.fp, room.epoch, id))
+      const r = await signedApi(s.me, `/rooms/${roomId}/signal`, 'POST', { envelope: { id, from: s.me.fp, epoch: room.epoch, ...w } })
+      return r.ok
+    },
+    socketOpen: (roomId) => sockets.get(roomId)?.readyState === WebSocket.OPEN,
 
     myInvite: () => {
       const me = get().me

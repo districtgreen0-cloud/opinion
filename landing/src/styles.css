@@ -87,7 +87,7 @@ section p:not(.mono):not(.kicker) { max-width: 60ch; color: #cfcfcf; font-size: 
 /* ---------- STAGE (hero + dive) ---------- */
 .stage { position: relative; height: 100vh; height: 100svh; overflow: hidden; background: #000; }
 .globe-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
-.hud-rings { position: absolute; inset: 0; margin: auto; width: min(118vmin, 1180px); height: min(118vmin, 1180px); pointer-events: none; overflow: visible; }
+.hud-rings { position: absolute; inset: 0; margin: auto; width: min(118vmin, 1180px, 86vw); height: min(118vmin, 1180px, 86vw); pointer-events: none; overflow: visible; }
 .hud-rings circle, .hud-rings path, .hud-rings line { fill: none; stroke: url(#solRing); stroke-opacity: .55; stroke-width: 1; vector-effect: non-scaling-stroke; }
 .hud-rings .faint { stroke-opacity: .3; }
 .hud-rings .ticks { stroke-opacity: .7; stroke-dasharray: 1 11.5; stroke-width: 6; vector-effect: none; }

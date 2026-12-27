@@ -6,14 +6,15 @@ import { ScatterplotLayer, IconLayer, TextLayer, PolygonLayer } from '@deck.gl/l
 import { useStore, type HomeFilter } from '../store'
 import { buildStyle, LIGHTING, type MapLook } from '../lib/mapStyle'
 import { addWorldLayers } from './worldLayer'
+import { addBikeLayers, setBikeVisible } from './bikeLayer'
+import { lowZoomLayers } from './lowZoomLayers'
 import { useZk } from '../zkStore'
-import { cityData, CITIES, COLOSSEUM_EVENT, COLOSSEUM_URL } from '../data/mock'
+import { cityData, COLOSSEUM_EVENT, COLOSSEUM_URL } from '../data/mock'
 import { toCell, cellCenter } from '../lib/h3'
 import { avatarSrc, avatarColor } from '../lib/avatars'
 import { BeaconLayer } from './BeaconLayer'
 import type { Route } from '../lib/route'
-import { simPoints } from '../lib/sim'
-import { useMajors, loadPitches, iconFor, kindOfId, majorRgb, KIND_RGB as SPORT_RGB, KIND_LABEL, gameWhen, type Major, type Pitch } from '../lib/sports'
+import { useMajors, loadPitches, iconFor, pitchIconFor, kindOfId, majorRgb, KIND_RGB as SPORT_RGB, KIND_LABEL, gameWhen, type Major, type Pitch } from '../lib/sports'
 import { kindOf, type Comment, type Friend, type Game } from '../lib/types'
 import type { FootprintPlace } from '../lib/timeline'
 
@@ -30,6 +31,9 @@ const USDC_ICON = `<svg class="b-ic b-usdc" viewBox="0 0 32 32" aria-hidden="tru
 const YOU_MARK = `<svg viewBox="0 0 400 400" width="16" height="16" aria-hidden="true"><defs><linearGradient id="you-g" x1="60" y1="40" x2="340" y2="360" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#9945FF"/><stop offset=".5" stop-color="#4E8BC4"/><stop offset="1" stop-color="#14F195"/></linearGradient></defs><polygon points="200,20 356,110 356,290 200,380 44,290 44,110" fill="#000" fill-opacity=".55" stroke="url(#you-g)" stroke-width="26" stroke-linejoin="round"/><circle cx="200" cy="200" r="112" fill="none" stroke="url(#you-g)" stroke-width="72"/></svg>`
 const WORLD_CENTER: [number, number] = [8, 24] // the whole flat world
 const WORLD_ZOOM = Math.max(0.3, Math.log2(window.innerWidth / 512))
+/** tall phone screens: the world fills the height and Antarctica pushes the land up, so push it back down at world view */
+const worldPad = () => ({ top: window.innerHeight > window.innerWidth * 1.3 ? Math.round(window.innerHeight * 0.2) : 0, bottom: 0, left: 0, right: 0 })
+const NO_PAD = { top: 0, bottom: 0, left: 0, right: 0 }
 
 const KIND_RGB: Record<HomeFilter, [number, number, number]> = {
   all: [255, 255, 255],
@@ -54,6 +58,7 @@ function applyLighting(map: maplibregl.Map, l: MapLook) {
   const set = (id: string, prop: string, v: unknown) => map.getLayer(id) && map.setPaintProperty(id, prop as never, v as never)
   set('bg', 'background-color', p.bg)
   set('park', 'fill-color', p.park)
+  set('built', 'fill-color', p.built)
   set('landuse', 'fill-color', p.park)
   set('water', 'fill-color', p.water)
   set('water-edge', 'line-color', p.roadMajor)
@@ -100,8 +105,6 @@ export default function Map3D() {
   const [zoom, setZoom] = useState(0)
   const friends = useFriendsDrift(city.id)
   const data = useMemo(() => cityData(city), [city])
-  const sim = useStore((s) => s.sim)
-  const simData = useMemo(() => (sim ? simPoints(city, sim) : null), [sim, city.id])
   const sportOn = homeFilter === 'sport'
   const majors = useMajors(city.id)
   const games = useStore((s) => s.games[city.id])
@@ -139,6 +142,7 @@ export default function Map3D() {
       pixelRatio: Math.min(window.devicePixelRatio || 1, IS_PHONE ? 2 : 3),
       canvasContextAttributes: { antialias: !IS_PHONE },
     })
+    if (!useStore.getState().entered) map.setPadding(worldPad())
     mapRef.current = map
     mapHandle.current = map
     ;(window as unknown as { __map: maplibregl.Map; __store: typeof useStore }).__map = map // debug handles
@@ -160,6 +164,7 @@ export default function Map3D() {
       map.addLayer({ id: 'nav-casing', type: 'line', source: 'nav-route', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#000', 'line-opacity': 0.45, 'line-width': ['interpolate', ['linear'], ['zoom'], 12, 6, 18, 16] } })
       map.addLayer({ id: 'nav-line', type: 'line', source: 'nav-route', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#14f195', 'line-width': ['interpolate', ['linear'], ['zoom'], 12, 3, 18, 9] } })
       addWorldLayers(map, 'nav-casing')
+      addBikeLayers(map, 'buildings', useStore.getState().bikeLanes)
       useStore.getState().setMapReady()
       map.addLayer(beacons)
       const s = useStore.getState()
@@ -168,11 +173,18 @@ export default function Map3D() {
       setReady(true)
       setZoom(map.getZoom())
     })
-    map.on('zoomend', () => {
+    map.on('zoomend', (e: { originalEvent?: Event }) => {
       setZoom(map.getZoom())
+      // zooming in by hand from the world view: lean the camera into the 3D streets (flat from space, ~60° at street level)
+      const z = map.getZoom()
+      if (e.originalEvent && !useStore.getState().entered && z >= 9 && !map.isEasing()) {
+        const want = Math.round(Math.min(1, (z - 9) / 5) * 60)
+        if (map.getPitch() < want - 4) map.easeTo({ pitch: want, duration: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 900, easing: (t) => 1 - Math.pow(1 - t, 3), essential: true })
+        return
+      }
       // zoomed all the way out: settle on the whole world, flat and centred
       if (map.getZoom() < WORLD_ZOOM + 1 && !map.isEasing()) {
-        map.easeTo({ center: WORLD_CENTER, pitch: 0, bearing: 0, duration: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 900, easing: (t) => 1 - Math.pow(1 - t, 3), essential: true })
+        map.easeTo({ center: WORLD_CENTER, padding: worldPad(), pitch: 0, bearing: 0, duration: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 900, easing: (t) => 1 - Math.pow(1 - t, 3), essential: true })
       }
     })
 
@@ -243,7 +255,7 @@ export default function Map3D() {
     const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches
     if (!entered) {
       // back to space (World view)
-      if (flownCity.current !== null) map.flyTo({ center: WORLD_CENTER, zoom: WORLD_ZOOM, pitch: 0, bearing: 0, duration: still ? 0 : 3800, curve: 1.4, essential: true })
+      if (flownCity.current !== null) map.flyTo({ center: WORLD_CENTER, padding: worldPad(), zoom: WORLD_ZOOM, pitch: 0, bearing: 0, duration: still ? 0 : 3800, curve: 1.4, essential: true })
       flownCity.current = null
       return
     }
@@ -255,6 +267,7 @@ export default function Map3D() {
     // cinematic entry: one arc from the world map down into the tilted streets
     map.flyTo({
       center: city.center,
+      padding: NO_PAD,
       zoom: city.zoom,
       pitch: 62,
       bearing: city.bearing,
@@ -307,11 +320,11 @@ export default function Map3D() {
   useEffect(() => {
     const map = mapRef.current
     const r = nav?.route
-    if (!map || !r || fitted.current === r || nav?.simulate) return
+    if (!map || !r || fitted.current === r) return
     fitted.current = r
     const b = r.coords.reduce((bb, c) => bb.extend(c), new maplibregl.LngLatBounds(r.coords[0]!, r.coords[0]!))
     map.fitBounds(b, { padding: { top: 150, bottom: 230, left: 50, right: 50 }, pitch: 45, duration: 1400, maxZoom: 16.5 })
-  }, [nav?.route, nav?.simulate])
+  }, [nav?.route])
 
   // ── World view: the city strip pans the map to the city on show
   const peek = useStore((s) => s.peek)
@@ -321,28 +334,17 @@ export default function Map3D() {
     map.easeTo({ center: peek.center, zoom: Math.max(map.getZoom(), WORLD_ZOOM + 0.5), duration: 1400, easing: (t) => 1 - Math.pow(1 - t, 3) })
   }, [peek, ready, entered])
 
-  // ── glowing city beacons on the world map (hidden at street level by the .world class)
-  useEffect(() => {
-    const map = mapRef.current
-    if (!map || !ready) return
-    const ms = CITIES.map((c, i) => {
-      const node = document.createElement('button')
-      node.className = c.id === 'ns' ? 'globe-city gc-up' : 'globe-city' // Novi Sad sits right next to Beograd
-      node.style.setProperty('--d', `${i * 0.37}s`)
-      node.innerHTML = `<i></i><span>${c.name}</span>`
-      node.addEventListener('click', (e) => {
-        e.stopPropagation()
-        useStore.getState().enterCity(c.id)
-      })
-      return new maplibregl.Marker({ element: node, anchor: 'left', offset: [-11, 0] }).setLngLat(c.center).addTo(map)
-    })
-    return () => ms.forEach((m) => m.remove())
-  }, [ready])
-
   useEffect(() => {
     const map = mapRef.current
     if (map && ready) applyLighting(map, lighting)
   }, [lighting, ready])
+
+  // bike roads on / off (thin purple OSM cycleways)
+  const bikeLanes = useStore((s) => s.bikeLanes)
+  useEffect(() => {
+    const map = mapRef.current
+    if (map && ready) setBikeVisible(map, bikeLanes)
+  }, [bikeLanes, ready])
 
   // "you are here": the logo, tiny, same size at every zoom
   const youRef = useRef<maplibregl.Marker | null>(null)
@@ -371,7 +373,9 @@ export default function Map3D() {
 
   useEffect(() => {
     if (!flyTarget || !mapRef.current) return
-    mapRef.current.flyTo({ center: [flyTarget.lng, flyTarget.lat], zoom: flyTarget.zoom ?? 16.4, pitch: 62, duration: 1800, essential: true })
+    // from the world view (a search result in another city) take the same long cinematic arc as entering a city
+    const fromSpace = mapRef.current.getZoom() < 8
+    mapRef.current.flyTo({ center: [flyTarget.lng, flyTarget.lat], padding: NO_PAD, zoom: flyTarget.zoom ?? 16.4, pitch: 62, duration: fromSpace ? 5200 : 1800, curve: fromSpace ? 1.7 : 1.42, essential: true })
   }, [flyTarget])
 
   // ── deck.gl layers
@@ -426,19 +430,8 @@ export default function Map3D() {
 
     overlay.setProps({
       layers: zoom < 9 ? [] : [
-        // 🟢 simulated users (10k / 1M), packed binary data → GPU
-        simData &&
-          new ScatterplotLayer({
-            id: 'sim-users',
-            data: { length: simData.drawn, attributes: { getPosition: { value: simData.positions, size: 2 } } },
-            radiusUnits: 'pixels',
-            getRadius: sim === 1_000_000 ? (zoom >= 15 ? 1.6 : 1.1) : zoom >= 15 ? 3 : 2.1,
-            radiusMinPixels: 0.8,
-            getFillColor: ui === 'light' ? [8, 150, 80, sim === 1_000_000 ? (zoom >= 13 ? 140 : 70) : 210] : [20, 241, 149, sim === 1_000_000 ? (zoom >= 13 ? 120 : 55) : 200],
-            updateTriggers: { getFillColor: [ui, sim, zoom >= 13], getRadius: [sim, zoom >= 15] },
-            parameters: { depthWriteEnabled: false, depthCompare: 'always' },
-          }),
-        !simData &&
+        // zoomed-out buildings + bike roads from deeper tiles (see lowZoomLayers.ts)
+        ...lowZoomLayers({ zoom, bikes: bikeLanes, light: ui === 'light' }),
         new ScatterplotLayer({
           id: 'people',
           data: IS_PHONE ? data.people.slice(0, 600) : data.people,
@@ -522,6 +515,38 @@ export default function Map3D() {
           updateTriggers: { getFillColor: [homeFilter], getLineColor: [homeFilter] },
           parameters: { depthWriteEnabled: false },
         }),
+        // 📅 every event's hex, always: violet = live now, mint = upcoming
+        new H3HexagonLayer<{ cell: string; live: boolean }>({
+          id: 'event-hexes',
+          data: data.events.map((e) => ({ cell: toCell(e.lat, e.lng), live: e.status === 'live' })),
+          getHexagon: (d) => d.cell,
+          extruded: false,
+          filled: true,
+          stroked: true,
+          getFillColor: (d) => (d.live ? [178, 107, 255, 95] : [61, 255, 168, 80]),
+          getLineColor: (d) => (d.live ? [198, 140, 255, 255] : [90, 255, 185, 245]),
+          lineWidthMinPixels: 2,
+          updateTriggers: { getFillColor: [data], getLineColor: [data] },
+          parameters: { depthWriteEnabled: false },
+        }),
+        // event names above their hex once you're at street level
+        new TextLayer<{ p: [number, number]; t: string; live: boolean }>({
+          id: 'event-labels',
+          data: zoom >= 14.6 ? data.events.map((e) => ({ p: [e.lng, e.lat] as [number, number], t: e.title.length > 26 ? e.title.slice(0, 25) + '…' : e.title, live: e.status === 'live' })) : [],
+          getPosition: (d) => d.p,
+          getText: (d) => d.t,
+          characterSet: 'auto',
+          fontFamily: 'Space Grotesk, Inter, system-ui, sans-serif',
+          fontWeight: 700,
+          getSize: 13,
+          getColor: (d) => (d.live ? [214, 170, 255, 255] : [120, 255, 200, 255]),
+          outlineWidth: 4,
+          outlineColor: [0, 0, 0, 255],
+          fontSettings: { sdf: true },
+          getPixelOffset: [0, -22],
+          billboard: true,
+          parameters: { depthCompare: 'always' },
+        }),
         new H3HexagonLayer({
           id: 'hex-highlight',
           data: highlight,
@@ -565,37 +590,51 @@ export default function Map3D() {
           billboard: true,
           getPixelOffset: [0, -2],
         }),
-        // 🏟 sports: glass stadium/arena footprints (all tabs: outline · Sports tab: lit, extruded)
+        // 🏟 sports: stadiums / halls as tinted glass — no wireframe lines. A soft glow on the ground (all tabs, faint
+        // outside Sports) and, on the Sports tab, a translucent lit volume on top of it.
         new PolygonLayer<Major>({
-          id: 'sport-venues',
+          id: 'sport-venue-glow',
           data: sportOn ? majors.filter((m) => m.r) : majors.filter((m) => m.r && m.k <= 1),
           getPolygon: (d) => d.r!,
-          extruded: sportOn,
-          wireframe: sportOn,
-          getElevation: (d) => (d.k === 0 ? 48 : 32),
+          extruded: false,
           filled: true,
-          stroked: !sportOn,
-          material: false,
-          pickable: sportOn,
-          getFillColor: (d) => [...majorRgb(d), sportOn ? 52 : 14] as [number, number, number, number],
-          getLineColor: (d) => [...majorRgb(d), sportOn ? 210 : 120] as [number, number, number, number],
-          lineWidthMinPixels: 1,
-          updateTriggers: { getFillColor: sportOn, getLineColor: sportOn },
+          stroked: false,
+          pickable: false,
+          getFillColor: (d) => [...majorRgb(d), sportOn ? 70 : 26] as [number, number, number, number],
+          updateTriggers: { getFillColor: sportOn },
           parameters: { depthWriteEnabled: false },
         }),
         sportOn &&
+          new PolygonLayer<Major>({
+            id: 'sport-venues',
+            data: majors.filter((m) => m.r),
+            getPolygon: (d) => d.r!,
+            extruded: true,
+            wireframe: false,
+            stroked: false,
+            filled: true,
+            getElevation: (d) => (d.k === 0 ? 44 : 28),
+            pickable: true,
+            // lit glass: walls catch light, the roof stays see-through
+            material: { ambient: 0.55, diffuse: 0.55, shininess: 48, specularColor: [255, 255, 255] },
+            getFillColor: (d) => [...majorRgb(d), 78] as [number, number, number, number],
+            parameters: { depthWriteEnabled: false },
+          }),
+        sportOn &&
           pitches &&
-          (zoom >= 15.2
-            ? new IconLayer<Pitch>({
+          (zoom >= 14.8
+            ? // chips sized in metres → they shrink smoothly as you zoom out (clamped 10–22 px)
+              new IconLayer<Pitch>({
                 id: 'sport-pitches',
                 data: pitches[city.id] ?? [],
                 pickable: true,
                 getPosition: (d) => [d[0], d[1]],
-                getIcon: (d) => iconFor(kindOfId(d[2])),
-                getSize: zoom >= 16.5 ? 22 : 16,
-                sizeUnits: 'pixels',
+                getIcon: (d) => pitchIconFor(kindOfId(d[2])),
+                getSize: 11,
+                sizeUnits: 'meters',
+                sizeMinPixels: 10,
+                sizeMaxPixels: 22,
                 billboard: true,
-                updateTriggers: { getSize: zoom >= 16.5 },
                 parameters: { depthCompare: 'always' },
               })
             : zoom >= 12.8 &&
@@ -605,8 +644,13 @@ export default function Map3D() {
                 pickable: true,
                 getPosition: (d) => [d[0], d[1]],
                 radiusUnits: 'pixels',
-                getRadius: 2.4,
-                getFillColor: (d) => [...SPORT_RGB[kindOfId(d[2])], 210] as [number, number, number, number],
+                getRadius: zoom >= 14 ? 2.6 : 1.9,
+                stroked: true,
+                lineWidthUnits: 'pixels',
+                getLineWidth: 1,
+                getLineColor: [255, 255, 255, 120],
+                getFillColor: (d) => [...SPORT_RGB[kindOfId(d[2])], 230] as [number, number, number, number],
+                updateTriggers: { getRadius: zoom >= 14 },
                 parameters: { depthCompare: 'always', depthWriteEnabled: false },
               })),
         sportOn &&
@@ -705,7 +749,7 @@ export default function Map3D() {
         }),
       ],
     })
-  }, [data, friends, comments, commentCounts, selectedCell, myCell, ready, footprint, footprintHexes, showFootprint, jobCells, kindCells, homeFilter, zoom >= 16.5, sportOn, majors, pitches, venueGames, zoom >= 12.6, zoom >= 12.8, zoom >= 13.6, zoom >= 14.6, zoom >= 15, zoom >= 15.2, zoom >= 15.4, zoom < 9, city.id, ui, simData, zoom >= 15, zoom >= 13])
+  }, [data, friends, comments, commentCounts, selectedCell, myCell, ready, footprint, footprintHexes, showFootprint, jobCells, kindCells, homeFilter, zoom >= 16.5, sportOn, majors, pitches, venueGames, zoom >= 12.6, zoom >= 12.8, zoom >= 13.6, zoom >= 14.6, zoom >= 14.8, zoom >= 15, zoom >= 15.2, zoom >= 15.4, zoom < 9, city.id, ui, zoom >= 15, zoom >= 13, zoom >= 11, zoom >= 14, bikeLanes])
 
   // ── London landmark labels (Breakpoint-style slabs) — click → fly + open the event
   const landmarkMarkers = useRef<maplibregl.Marker[]>([])
@@ -716,10 +760,6 @@ export default function Map3D() {
     if (!map || !ready) return
     type Label = { ev: string; at: [number, number]; tag: string; cls: string; t: string; s: string; href?: string; offset: number }
     const LABELS: Record<string, Label[]> = {
-      ldn: [
-        { ev: 'ldn-bp26', at: [-0.2096, 51.4963], tag: 'BP26', cls: 'p', t: 'Breakpoint 2026', s: 'Olympia London · 15–17 Nov', offset: -40 },
-        { ev: 'ldn-hh', at: [-0.1174, 51.5109], tag: 'HH', cls: '', t: 'Hacker House London', s: 'Somerset House · 1–12 Nov · Demo Day 12 Nov', offset: -40 },
-      ],
       // the slab floats above the Colosseum hologram; click → colosseum.com sign-up (new tab) + the event card
       rom: [{ ev: COLOSSEUM_EVENT, at: [12.4922, 41.8902], tag: 'ARENA', cls: 'p', t: 'Enter the Arena', s: 'Sign up at colosseum.com', href: COLOSSEUM_URL, offset: -230 }],
     }

@@ -2,11 +2,11 @@ import { latLngToCell, cellToLatLng, gridDisk, cellToBoundary, gridDistance, get
 
 /**
  * Hex size for the whole app (gating, posts, stats, footprint).
- * res 10 ≈ 0.015 km² per hex (~66 m edge): about a city block, the fine 375go-style grid.
+ * res 11 ≈ 2,150 m² per hex (~25 m edge): a building or a corner of a square.
  * Must match H3_RES in worker/wrangler.jsonc, since the server gates posts with the same value.
  */
-export const H3_RES = 10
-export const H3_AREA_LABEL = '~0.015 km²'
+export const H3_RES = 11
+export const H3_AREA_LABEL = '~2,150 m²'
 
 export const toCell = (lat: number, lng: number) => latLngToCell(lat, lng, H3_RES)
 export const cellCenter = (cell: string): [number, number] => {

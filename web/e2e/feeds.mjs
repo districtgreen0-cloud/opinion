@@ -1,6 +1,6 @@
 // Verifies live Luma events appear in the app (Events tab + map + badges). Usage: node e2e/feeds.mjs [url]
 import { chromium } from 'playwright-core'
-const URL_ = process.argv[2] ?? 'https://opinion-london.calderabalkan.workers.dev'
+const URL_ = process.argv[2] ?? 'http://localhost:4702'
 const OUT = new URL('./shots/', import.meta.url).pathname
 const b = await chromium.launch({ executablePath: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', headless: true })
 const p = await (await b.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 })).newPage()

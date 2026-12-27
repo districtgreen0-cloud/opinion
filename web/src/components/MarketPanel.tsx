@@ -4,7 +4,7 @@ import { cityData } from '../data/mock'
 import { cellCenter, shortCell, toCell } from '../lib/h3'
 import { km, fmtKm, nf } from '../lib/format'
 import { kindOf } from '../lib/types'
-import { Avatar, Panel } from './bits'
+import { Avatar, Panel, Icon } from './bits'
 import JobCard from './JobCard'
 import CardsTab from './CardsTab'
 import { Person } from './Profile'
@@ -27,7 +27,7 @@ function Tickets() {
     s().toast('USDC locked in escrow · released at the door', 'violet')
     setTimeout(() => {
       s().updateListing(id, 'sold')
-      s().toast('Ticket scanned · seller paid ✓', 'mint')
+      s().toast('Ticket scanned · seller paid', 'mint')
     }, 6000)
   }
 
@@ -88,9 +88,9 @@ export default function MarketPanel() {
             role="tab"
             aria-selected={tab === t}
             onClick={() => s().setMarketTab(t)}
-            className={`rounded-xl py-2 text-[12.5px] font-medium capitalize transition ${tab === t ? 'bg-gradient-to-b from-white/[.14] to-white/[.03] text-white shadow-[inset_0_1px_0_rgba(255,255,255,.18)]' : 'text-fog hover:text-white'}`}
+            className={`inline-ic justify-center rounded-xl py-2 text-[12.5px] font-medium capitalize transition ${tab === t ? 'bg-gradient-to-b from-white/[.14] to-white/[.03] text-white shadow-[inset_0_1px_0_rgba(255,255,255,.18)]' : 'text-fog hover:text-white'}`}
           >
-            {t === 'jobs' ? 'Jobs · USDC' : t === 'tickets' ? 'Tickets' : '💳 Cards'}
+            <Icon name={t === 'jobs' ? 'wallet' : t === 'tickets' ? 'ticket' : 'card'} className="h-3.5 w-3.5" />{t === 'jobs' ? 'Jobs · USDC' : t === 'tickets' ? 'Tickets' : 'Cards'}
           </button>
         ))}
       </div>
@@ -174,8 +174,8 @@ function Jobs() {
           return (
             <div key={j.id}>
               <div className="mb-1 flex items-center justify-between px-1 text-[10.5px] text-fog">
-                <span>
-                  ⬡ {ev ? ev.venue : `hex ${shortCell(j.cell)}`} · {fmtKm(distOf(j.cell))}
+                <span className="inline-ic">
+                  <Icon name="hex" className="h-3 w-3" draw={false} />{ev ? ev.venue : `hex ${shortCell(j.cell)}`} · {fmtKm(distOf(j.cell))}
                 </span>
                 <button
                   className="text-white/60 hover:text-white"
@@ -187,7 +187,7 @@ function Jobs() {
                     s().flyTo(lng, lat, 16.6)
                   }}
                 >
-                  Show on map →
+                  <span className="inline-ic">Show on map<Icon name="arrowRight" className="h-3 w-3" /></span>
                 </button>
               </div>
               <JobCard job={j} />

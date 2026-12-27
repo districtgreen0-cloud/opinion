@@ -12,9 +12,13 @@ export default function FeedRail() {
   const comments = useStore((s) => s.comments)
   const filter = useStore((s) => s.homeFilter)
   const [open, setOpen] = useState(true)
+  const entered = useStore((s) => s.entered)
   const s = useStore.getState
+  if (!entered) return null // world view: the feed belongs to a city
+  const list = comments.filter((c) => kindOf(c) !== 'reply' && (filter === 'all' || kindOf(c) === filter)).slice(0, 40)
   return (
-    <aside className="pointer-events-auto absolute top-[84px] right-4 bottom-[calc(var(--dock-h)+330px)] z-10 hidden w-[300px] flex-col lg:flex">
+    // below ~1400 px the centred filter tabs reach this column → start it under them
+    <aside className="pointer-events-auto absolute top-[132px] min-[1400px]:top-[84px] right-4 bottom-[calc(var(--dock-h)+330px)] z-10 hidden w-[300px] flex-col lg:flex">
       <button onClick={() => setOpen((o) => !o)} className="glass mb-2 flex h-10 items-center justify-between rounded-2xl px-4 text-[12px] text-white/80">
         <span className="flex items-center gap-2">
           <span className="live-dot" /> {filter === 'all' ? 'Live voices' : filter === 'event' ? 'Events' : filter === 'sport' ? 'Sports' : filter === 'topic' ? 'OPINION' : filter === 'note' ? 'Notes' : 'Jobs'}
@@ -24,8 +28,14 @@ export default function FeedRail() {
       {open && filter === 'event' && <EventRail />}
       {open && filter === 'sport' && <SportsRail />}
       {open && filter !== 'event' && filter !== 'sport' && (
-        <ul className="glass scroll-thin flex-1 space-y-1 overflow-y-auto rounded-[20px] p-2" style={{ maskImage: 'linear-gradient(#000 85%, transparent)' }}>
-          {comments.filter((c) => kindOf(c) !== 'reply' && (filter === 'all' || kindOf(c) === filter)).slice(0, 40).map((c) => (
+        list.length === 0 ? (
+          <div className="glass rounded-[20px] px-4 py-5 text-center">
+            <p className="text-[13px] text-white/80">Quiet here for now</p>
+            <p className="mt-1 text-[11.5px] leading-snug text-fog">Posts from people in this city show up here. Tap a hex you're standing in to be the first.</p>
+          </div>
+        ) : (
+        <ul className="glass scroll-thin min-h-0 space-y-1 overflow-y-auto rounded-[20px] p-2" style={{ maskImage: list.length > 6 ? 'linear-gradient(#000 85%, transparent)' : undefined }}>
+          {list.map((c) => (
             <li key={c.id} className="flex animate-[toast_.6s_var(--ease-expo)] gap-0.5 rounded-xl hover:bg-white/[.04]">
               <Person handle={c.handle} avatar={c.avatar} className="mt-2 ml-2 self-start">
                 <Avatar id={c.avatar} handle={c.handle} size={26} />
@@ -62,6 +72,7 @@ export default function FeedRail() {
             </li>
           ))}
         </ul>
+        )
       )}
     </aside>
   )

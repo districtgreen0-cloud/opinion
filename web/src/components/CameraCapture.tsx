@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import gsap from 'gsap'
 import { compress } from '../lib/memories'
-import { reduced } from './bits'
+import { reduced, Icon } from './bits'
 
 /** Full-screen camera: live view → shutter → Retake / Save. Camera only (no gallery uploads). */
 export default function CameraCapture({ onSave, onClose, busy }: { onSave: (p: { full: Blob; thumb: Blob }) => void; onClose: () => void; busy: boolean }) {
@@ -72,7 +72,7 @@ export default function CameraCapture({ onSave, onClose, busy }: { onSave: (p: {
         )}
         <div className="absolute inset-x-0 top-0 flex items-center justify-between p-4 pt-[max(16px,env(safe-area-inset-top))]">
           <button onClick={onClose} className="glass-btn grid h-10 w-10 place-items-center !rounded-full !p-0 text-[15px]" aria-label="Close camera">
-            ✕
+            <Icon name="close" className="h-[18px] w-[18px]" />
           </button>
           <span className="rounded-full bg-black/50 px-3 py-1 font-mono text-[10px] tracking-[0.2em] text-white/70 uppercase">Memory · this hex</span>
           {!shot && !error ? (

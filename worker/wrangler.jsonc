@@ -30,8 +30,12 @@
   "triggers": { "crons": ["17 * * * *"] },
   // Earn secrets: npx wrangler secret put EARN_SALT · npx wrangler secret put ADMIN_TOKEN
 
-  // Memories (camera photos per hex) live in the R2 bucket "opinion" (created in the dashboard 2026-10-16)
-  "r2_buckets": [{ "binding": "MEDIA", "bucket_name": "opinion" }],
+  // Images (memories photos + event cover/body/ticket art) live in Supabase Storage since 2026-12-20 (src/blob.ts):
+  //   npx wrangler secret put SUPABASE_URL           (https://<project>.supabase.co)
+  //   npx wrangler secret put SUPABASE_SERVICE_KEY   (Project Settings → API Keys → secret / service_role key)
+  // Private bucket "opinion" is created automatically on the first upload. R2 was disabled on the account; to go
+  // back to R2 re-enable it and restore: "r2_buckets": [{ "binding": "MEDIA", "bucket_name": "opinion" }],
+  // Mail: npx wrangler secret put RESEND_API_KEY  (Resend, domain useopinion.io verified there; src/mail.ts)
 
   "d1_databases": [
     {
@@ -48,7 +52,7 @@
     // Earn mode (src/earn.ts). Bump the version when the consent text changes: everyone is asked again.
     "EARN_TERMS_VERSION": "2026-10-v1",
     "EARN_K": "50",
-    "H3_RES": "10",
+    "H3_RES": "11",
     // Auth. DEV_RETURN_CODES="1" (only via .dev.vars!) makes /api/auth/email/start return the code in JSON when
     // email sending is not configured. Never set it to "1" in production.
     "DEV_RETURN_CODES": "0",

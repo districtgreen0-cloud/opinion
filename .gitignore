@@ -11,3 +11,8 @@ dist/
 promo/out/
 promo/node_modules
 .secrets.local
+
+# exports with user data (never commit)
+registrants-*.csv
+draw-spins-*.json
+worker/x

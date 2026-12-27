@@ -4,7 +4,7 @@ import { useStore } from '../store'
 import { AUTH_DEMO, EMAIL_RE, emailStart, emailVerify, googleStart, googleUrl } from '../lib/auth'
 import { connectWallet, openInSolflareApp, solflare, SOLFLARE_DOWNLOAD, SOLFLARE_ICON } from '../lib/wallet'
 import Logo from './Logo'
-import { reduced } from './bits'
+import { reduced, Icon } from './bits'
 
 type Step = { k: 'start' } | { k: 'code'; email: string; devCode?: string } | { k: 'google-demo' } | { k: 'wallet' }
 
@@ -145,12 +145,12 @@ export default function AuthModal() {
   }
 
   return (
-    <div className="fixed inset-0 z-[60] grid place-items-center bg-black/70 px-4 backdrop-blur-sm" onClick={() => setOpen(false)} role="dialog" aria-modal="true" aria-label="Sign in or sign up to OPINION">
+    <div className="fixed inset-0 z-[70] grid place-items-center bg-black/70 px-4 backdrop-blur-sm" onClick={() => setOpen(false)} role="dialog" aria-modal="true" aria-label="Sign in or sign up to OPINION">
       <div ref={card} className="glass-strong w-full max-w-[400px] rounded-[26px] p-6" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-between">
           <Logo size={20} />
           <button onClick={() => setOpen(false)} aria-label="Close" className="glass-btn grid h-8 w-8 place-items-center !rounded-full !p-0 text-fog">
-            ✕
+            <Icon name="close" className="h-4 w-4" />
           </button>
         </div>
 

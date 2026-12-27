@@ -16,7 +16,8 @@ const subtle = crypto.subtle
 const bs = (u: Uint8Array) => u as Uint8Array<ArrayBuffer>
 
 export type PubJwk = { kty: 'EC'; crv: 'P-256'; x: string; y: string }
-export type Identity = { fp: string; handle: string; avatar: string; pub: PubJwk; priv: JsonWebKey }
+/** `sig` = ECDSA P-256 signing key for relay requests (added after launch; older identities get one on next open). */
+export type Identity = { fp: string; handle: string; avatar: string; pub: PubJwk; priv: JsonWebKey; sig?: { pub: PubJwk; priv: JsonWebKey } }
 export type Wrapped = { iv: string; ct: string }
 
 // ── base64url
@@ -121,3 +122,23 @@ export async function openText(key: CryptoKey, w: Wrapped, aad = ''): Promise<st
 /** Binds a ciphertext to its context. `tag` is the envelope id (the relay keeps it; it re-stamps the time). */
 export const msgAad = (room: string, from: string, epoch: number, tag: string | number) => `${room}|${from}|${epoch}|${tag}`
 export const shortFp = (fp: string) => fp.slice(0, 4) + ' ' + fp.slice(4, 8) + ' ' + fp.slice(8, 12)
+
+// ── request signing (relay): proves a request really comes from the holder of this identity
+export async function newSigningKey(): Promise<{ pub: PubJwk; priv: JsonWebKey }> {
+  const kp = await subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify'])
+  const p = await subtle.exportKey('jwk', kp.publicKey)
+  return { pub: { kty: 'EC', crv: 'P-256', x: p.x!, y: p.y! }, priv: await subtle.exportKey('jwk', kp.privateKey) }
+}
+const sigKeys = new Map<string, Promise<CryptoKey>>()
+/** Headers for a signed relay request: X-ZK-Fp / X-ZK-Ts / X-ZK-Sig over `${METHOD} ${path}\n${ts}\n${body}`. */
+export async function signRequest(me: Identity, method: string, path: string, body: string): Promise<Record<string, string>> {
+  if (!me.sig) return {}
+  let k = sigKeys.get(me.fp)
+  if (!k) {
+    k = subtle.importKey('jwk', me.sig.priv, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign'])
+    sigKeys.set(me.fp, k)
+  }
+  const ts = Date.now()
+  const sig = await subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, await k, enc.encode(`${method} ${path}\n${ts}\n${body}`))
+  return { 'X-ZK-Fp': me.fp, 'X-ZK-Ts': String(ts), 'X-ZK-Sig': b64(sig) }
+}

@@ -1,8 +1,13 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import gsap from 'gsap'
 import { useGSAP } from '@gsap/react'
 import { useStore } from '../store'
-import { cityFor } from '../data/mock'
+import { cityData, cityFor } from '../data/mock'
+import { mapHandle } from '../map/handle'
+import { toCell } from '../lib/h3'
+import { km } from '../lib/format'
+import { fmtCoords, fold, mapPlaces, parseCoords, photon, reverse, type Hit } from '../lib/search'
+import { Icon } from './Icon'
 import type { CityRow } from '../map/worldLayer'
 import type { City } from '../lib/types'
 
@@ -15,58 +20,135 @@ const META: Record<string, { country: string }> = {
   rom: { country: 'Italia' },
 }
 
-/** Find any city: the bundled list first, then Photon for everything else. Always on screen, no animation. */
+const ROW_ICON: Record<Hit['kind'], string> = { coords: 'crosshair', place: 'pin', event: 'calendar', city: 'globe' }
+const MAX_ROWS = 7
+
+/** Fly to a place / pin / event: same city → straight there; elsewhere → enter that city first, then land on the spot. */
+function goTo(h: Hit) {
+  const s = useStore.getState()
+  if (h.kind === 'event') {
+    s.selectCell(toCell(h.lat, h.lng))
+    s.selectEvent(h.id)
+    return s.flyTo(h.lng, h.lat, 16.4)
+  }
+  if (h.kind === 'city') return
+  const here = s.entered && km(s.city.center[1], s.city.center[0], h.lat, h.lng) < 40
+  if (!here) s.openCity(cityFor(h.city ?? (h.kind === 'coords' ? 'Dropped pin' : h.name), h.country ?? '', h.lng, h.lat))
+  s.selectCell(toCell(h.lat, h.lng))
+  // a pin is named after its street / spot ("Knez Mihailova"), the coordinates go underneath
+  if (h.kind === 'coords') s.selectPlace({ name: h.name === fmtCoords(h.lat, h.lng) ? 'Dropped pin' : h.name.split(', ')[0], kind: fmtCoords(h.lat, h.lng) })
+  else s.selectPlace({ name: h.name, kind: h.sub })
+  s.flyTo(h.lng, h.lat, 17)
+}
+
+/**
+ * One search box: cities, businesses on the map, events and coordinates.
+ * Coordinates are instant; map businesses come from the tiles already loaded (instant, offline); Photon fills in the rest.
+ */
+/** < 1024 px, kept in sync on resize / rotation (a one-off innerWidth read went stale on tablets). */
+function useNarrow() {
+  const [narrow, setNarrow] = useState(() => window.innerWidth < 1024)
+  useEffect(() => {
+    const mq = window.matchMedia('(max-width: 1023.98px)')
+    const on = () => setNarrow(mq.matches)
+    on()
+    mq.addEventListener('change', on)
+    return () => mq.removeEventListener('change', on)
+  }, [])
+  return narrow
+}
+
 function CitySearch({ onPick }: { onPick: (c: City) => void }) {
-  const sheetOnPhone = useStore((s) => !!s.selectedCell || s.tab !== 'explore') && window.innerWidth < 1024
+  const narrow = useNarrow()
+  const sheetOnPhone = useStore((s) => !!s.selectedCell || s.tab !== 'explore') && narrow
+  const navigating = useStore((s) => !!s.nav) // the trip panel owns the bottom of the screen
+  const entered = useStore((s) => s.entered)
+  const city = useStore((s) => s.city)
   const [q, setQ] = useState('')
   const [rows, setRows] = useState<CityRow[]>([])
-  const [far, setFar] = useState<CityRow[]>([])
+  const [far, setFar] = useState<Hit[]>([])
+  const [pin, setPin] = useState<{ label: string; city?: string; country?: string } | null>(null)
+  const [active, setActive] = useState(0)
   const input = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
     fetch('/world/cities.json').then((r) => r.json()).then(setRows).catch(() => {})
   }, [])
-  const needle = q.trim().toLowerCase()
-  const near = needle ? rows.filter((r) => r[0].toLowerCase().startsWith(needle)).slice(0, 5) : []
+  const needle = fold(q)
+  const coords = useMemo(() => parseCoords(q), [q])
+
+  // remote: Photon search (biased to the city you're in), or a reverse lookup to name a coordinate
   useEffect(() => {
     setFar([])
-    if (needle.length < 3) return
+    setPin(null)
+    setActive(0)
     const ctl = new AbortController()
-    const t = setTimeout(() => {
-      fetch(`https://photon.komoot.io/api/?q=${encodeURIComponent(needle)}&limit=6&lang=en&layer=city`, { signal: ctl.signal })
-        .then((r) => r.json())
-        .then((j: { features: { geometry: { coordinates: [number, number] }; properties: { name?: string; country?: string } }[] }) =>
-          setFar(j.features.filter((f) => f.properties.name).map((f) => [f.properties.name!, f.properties.country ?? '', f.geometry.coordinates[0], f.geometry.coordinates[1], 0])),
-        )
-        .catch(() => {})
-    }, 350)
+    let t: ReturnType<typeof setTimeout> | undefined
+    if (coords) t = setTimeout(() => reverse(coords.lat, coords.lng, ctl.signal).then(setPin).catch(() => {}), 300)
+    else if (needle.length >= 3) {
+      const m = mapHandle.current
+      const c = entered && m && m.getZoom() >= 10 ? m.getCenter() : null
+      t = setTimeout(() => photon(needle, c && { lat: c.lat, lng: c.lng }, ctl.signal).then(setFar).catch(() => {}), 250)
+    }
     return () => {
       clearTimeout(t)
       ctl.abort()
     }
-  }, [needle])
-  const seen = new Set<string>()
-  const list = [...near, ...far].filter((r) => {
-    const k = `${r[0]}|${r[1]}`.toLowerCase()
-    return !seen.has(k) && !!seen.add(k)
-  }).slice(0, 6)
-  if (sheetOnPhone) return null // a panel covers this spot on phones
+  }, [needle, coords, entered])
+
+  const list = useMemo<Hit[]>(() => {
+    if (coords) {
+      return [{ kind: 'coords', name: pin?.label || fmtCoords(coords.lat, coords.lng), sub: pin ? fmtCoords(coords.lat, coords.lng) : 'Coordinates', ...coords, city: pin?.city, country: pin?.country }]
+    }
+    if (!needle) return []
+    const local = entered ? mapPlaces(needle, 4) : []
+    const events: Hit[] = entered
+      ? cityData(city)
+          .events.filter((e) => fold(e.title).includes(needle) || fold(e.venue).includes(needle))
+          .slice(0, 2)
+          .map((e) => ({ kind: 'event', name: e.title, sub: e.venue || 'Event', lng: e.lng, lat: e.lat, id: e.id }))
+      : []
+    const cities: Hit[] = rows
+      .filter((r) => fold(r[0]).startsWith(needle))
+      .slice(0, entered ? 2 : 5)
+      .map((r) => ({ kind: 'city', name: r[0], sub: r[1], lng: r[2], lat: r[3] }))
+    const seen = new Set<string>()
+    const out: Hit[] = []
+    for (const h of [...local, ...events, ...cities, ...far]) {
+      // one row per name+spot (Photon often repeats a business the map already found)
+      // (a street named after a landmark is a different result from the landmark)
+      const k = h.kind === 'city' ? `c|${fold(h.name)}|${fold(h.sub)}` : `${fold(h.name)}|${h.sub.startsWith('Street')}|${h.lat.toFixed(3)}|${h.lng.toFixed(3)}`
+      if (seen.has(k)) continue
+      seen.add(k)
+      out.push(h)
+      if (out.length >= MAX_ROWS) break
+    }
+    return out
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [needle, coords, pin, far, rows, entered, city])
+
+  const pick = (h: Hit) => {
+    if (h.kind === 'city') onPick(cityFor(h.name, h.sub, h.lng, h.lat))
+    else goTo(h)
+    setQ('')
+    input.current?.blur()
+  }
+  if (sheetOnPhone || navigating) return null // a panel covers this spot
   return (
     <div className="pointer-events-auto relative w-full max-w-[340px]">
       {list.length > 0 && (
-        <ul className="glass-strong absolute inset-x-0 bottom-full mb-2 overflow-hidden rounded-2xl p-1" style={{ background: 'var(--panel-solid)' }} aria-label="Matching cities">
-          {list.map((r) => (
-            <li key={`${r[0]}${r[1]}${r[2]}`}>
+        <ul className="glass-strong absolute inset-x-0 bottom-full mb-2 overflow-hidden rounded-2xl p-1" style={{ background: 'var(--panel-solid)' }} aria-label="Search results" role="listbox">
+          {list.map((h, i) => (
+            <li key={`${h.kind}${h.name}${h.lng}${h.lat}`} role="option" aria-selected={i === active}>
               <button
-                onClick={() => {
-                  onPick(cityFor(r[0], r[1], r[2], r[3]))
-                  setQ('')
-                  input.current?.blur()
-                }}
-                className="flex w-full items-baseline justify-between gap-3 rounded-xl px-3 py-1.5 text-left hover:bg-white/10"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => pick(h)}
+                onMouseEnter={() => setActive(i)}
+                className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-1.5 text-left hover:bg-white/10 ${i === active ? 'bg-white/[.07]' : ''}`}
               >
-                <span className="truncate text-[13px] text-white">{r[0]}</span>
-                <span className="shrink-0 text-[11px] text-fog">{r[1]}</span>
+                <Icon name={ROW_ICON[h.kind]} className="h-3.5 w-3.5 shrink-0 text-white/45" draw={false} />
+                <span className="min-w-0 flex-1 truncate text-[13px] text-white">{h.name}</span>
+                <span className="max-w-[45%] shrink-0 truncate text-[11px] text-fog">{h.sub}</span>
               </button>
             </li>
           ))}
@@ -74,13 +156,21 @@ function CitySearch({ onPick }: { onPick: (c: City) => void }) {
       )}
       <input
         ref={input}
-        className="input !rounded-full !py-2 text-center text-[13px]"
+        className="input map-search !rounded-full !py-2 text-center text-[13px]"
         value={q}
         onChange={(e) => setQ(e.target.value)}
-        onKeyDown={(e) => e.key === 'Escape' && (setQ(''), input.current?.blur())}
-        placeholder="Search any city"
-        aria-label="Search any city"
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') return setQ(''), input.current?.blur()
+          if (!list.length) return
+          if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+            e.preventDefault()
+            setActive((a) => (a + (e.key === 'ArrowDown' ? 1 : list.length - 1)) % list.length)
+          } else if (e.key === 'Enter') pick(list[Math.min(active, list.length - 1)])
+        }}
+        placeholder={entered ? 'Search places, cities or coordinates' : 'Search a city, place or coordinates'}
+        aria-label="Search cities, places or coordinates"
         autoComplete="off"
+        enterKeyHint="search"
       />
     </div>
   )
@@ -93,6 +183,8 @@ export default function CityPicker() {
   // phones: the events / sports card rows sit above the dock, so the search goes above them
   const stripUp = useStore((s) => s.entered && s.tab === 'explore' && (s.homeFilter === 'event' || s.homeFilter === 'sport') && !s.selectedCell)
   const tallStrip = useStore((s) => s.homeFilter === 'sport')
+  // desktop: an open hex window or tab panel takes the left column → centre the search in what's left, not over it
+  const hexOpen = useStore((s) => (s.tab === 'explore' && !!s.selectedCell) || s.tab !== 'explore')
   const [flying, setFlying] = useState<City | null>(null)
   const fly = useRef<HTMLDivElement>(null)
 
@@ -112,7 +204,7 @@ export default function CityPicker() {
   return (
     <>
       {splashDone && mapReady && (
-        <div className={`pointer-events-none fixed inset-x-0 z-40 flex justify-center px-3 ${stripUp ? (tallStrip ? 'bottom-[calc(var(--dock-h)+138px)]' : 'bottom-[calc(var(--dock-h)+98px)]') : 'bottom-[calc(var(--dock-h)+14px)]'} lg:bottom-[calc(var(--dock-h)+14px)]`}>
+        <div className={`pointer-events-none fixed inset-x-0 z-40 flex justify-center px-3 ${stripUp ? (tallStrip ? 'bottom-[calc(var(--dock-h)+138px)]' : 'bottom-[calc(var(--dock-h)+98px)]') : 'bottom-[calc(var(--dock-h)+14px)]'} lg:bottom-[calc(var(--dock-h)+14px)] ${hexOpen ? 'md:max-[1209px]:pl-[432px]' : ''}`}>
           <CitySearch
             onPick={(c) => {
               setFlying(c)

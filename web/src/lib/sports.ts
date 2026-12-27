@@ -70,27 +70,66 @@ export function loadPitches(): Promise<Record<string, Pitch[]>> {
   return pitchesP
 }
 
-// ── tiny line icons for the map (deck.gl IconLayer, SVG data URLs)
-const svg = (body: string, stroke: string) =>
+// ── map stickers in the app's line-icon style: dark glass disc, thin white glyph (same 24-grid shapes and 1.5
+//    stroke as components/Icon.tsx), a small dot in the sport's colour. SVG data URLs for deck.gl's IconLayer.
+const shapeSvg = (code: string) =>
+  code
+    .split('|')
+    .map((s) => {
+      const n = (t: string) => t.slice(2).split(',').map(Number)
+      if (s.startsWith('c:')) {
+        const [cx, cy, r] = n(s)
+        return `<circle cx="${cx}" cy="${cy}" r="${r}"/>`
+      }
+      if (s.startsWith('e:')) {
+        const [cx, cy, rx, ry] = n(s)
+        return `<ellipse cx="${cx}" cy="${cy}" rx="${rx}" ry="${ry}"/>`
+      }
+      if (s.startsWith('r:')) {
+        const [x, y, w, h, rx] = n(s)
+        return `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${rx ?? 0}"/>`
+      }
+      return `<path d="${s}"/>`
+    })
+    .join('')
+const svg = (glyph: string, dot: string) =>
   'data:image/svg+xml;charset=utf-8,' +
   encodeURIComponent(
-    `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64"><circle cx="32" cy="32" r="29" fill="rgba(0,0,0,.78)" stroke="${stroke}" stroke-width="3"/><g fill="none" stroke="${stroke}" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">${body}</g></svg>`,
+    `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">` +
+      `<defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2a2d34" stop-opacity=".92"/><stop offset="1" stop-color="#0c0d10" stop-opacity=".92"/></linearGradient></defs>` +
+      `<circle cx="32" cy="32" r="28.5" fill="url(#g)" stroke="rgba(255,255,255,.26)" stroke-width="1.5"/>` +
+      `<path d="M12 26a21 21 0 0 1 40 0" fill="none" stroke="rgba(255,255,255,.12)" stroke-width="1.5" stroke-linecap="round"/>` +
+      `<g transform="translate(13 13) scale(1.583)" fill="none" stroke="#f4f5f7" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">${shapeSvg(glyph)}</g>` +
+      `<circle cx="49" cy="15" r="5.5" fill="${dot}" stroke="#0c0d10" stroke-width="2"/>` +
+      `</svg>`,
   )
 const hex = (k: Kind) => '#' + KIND_RGB[k].map((v) => v.toString(16).padStart(2, '0')).join('')
+/** 24-grid glyphs, drawn like the rest of the app's icons */
 const BODIES: Partial<Record<Kind, string>> = {
-  soccer: '<circle cx="32" cy="32" r="15"/><path d="M32 24l7 5-3 8h-8l-3-8z"/><path d="M32 17v7M39 29l7-3M36 37l4 7M28 37l-4 7M25 29l-7-3"/>',
-  tennis: '<circle cx="32" cy="32" r="15"/><path d="M19 24c6 4 6 12 0 16M45 24c-6 4-6 12 0 16"/>',
-  basketball: '<circle cx="32" cy="32" r="15"/><path d="M17 32h30M32 17v30M21 21c5 6 5 16 0 22M43 21c-5 6-5 16 0 22"/>',
-  baseball: '<circle cx="32" cy="32" r="15"/><path d="M22 21c4 7 4 15 0 22M42 21c-4 7-4 15 0 22"/>',
-  field: '<ellipse cx="32" cy="32" rx="17" ry="10" transform="rotate(-35 32 32)"/><path d="M27 37l10-10M29 31l4 4M33 27l4 4"/>',
-  swim: '<path d="M16 38c4-3 8-3 12 0s8 3 12 0 6-3 8-1M16 45c4-3 8-3 12 0s8 3 12 0 6-3 8-1"/><circle cx="38" cy="22" r="3"/><path d="M22 33l8-8 8 6"/>',
-  ice: '<path d="M18 40h20c4 0 6-2 6-6V22M44 40h4M22 46h24"/>',
-  other: '<rect x="18" y="22" width="28" height="20" rx="2"/><path d="M32 22v20"/><circle cx="32" cy="32" r="4"/>',
-  stadium: '<ellipse cx="32" cy="34" rx="18" ry="10"/><ellipse cx="32" cy="34" rx="9" ry="4"/><path d="M14 34v-6c0-5 8-9 18-9s18 4 18 9v6"/>',
-  arena: '<path d="M14 42V30c0-7 8-12 18-12s18 5 18 12v12z"/><path d="M14 34h36M24 42v-8M40 42v-8"/>',
-  centre: '<path d="M16 44V26l16-8 16 8v18z"/><path d="M26 44V34h12v10"/>',
+  soccer: 'c:12,12,7.5|M12 8.6l2.6 1.9-1 3h-3.2l-1-3z|M12 4.5v4.1|M14.6 10.5l3.6-1.2|M13.6 13.5l2.2 3.3|M10.4 13.5l-2.2 3.3|M9.4 10.5L5.8 9.3',
+  tennis: 'c:12,12,7.5|M6.8 6.6c2.4 2.9 2.4 7.9 0 10.8|M17.2 6.6c-2.4 2.9-2.4 7.9 0 10.8',
+  basketball: 'c:12,12,7.5|M4.5 12h15|M12 4.5v15|M7 6.4c2 2.6 2 8.6 0 11.2|M17 6.4c-2 2.6-2 8.6 0 11.2',
+  baseball: 'c:12,12,7.5|M8.3 5.6c1.8 3.6 1.8 9.2 0 12.8|M15.7 5.6c-1.8 3.6-1.8 9.2 0 12.8',
+  field: 'M5.6 18.4c-1.6-4.7 8.1-14.4 12.8-12.8 1.6 4.7-8.1 14.4-12.8 12.8z|M10 14l4-4|M10.6 11.4l2 2|M11.4 10.6l2 2',
+  swim: 'c:15.5,6.5,1.8|M6 12.5l4-3.5 3.5 2.5|M3.5 16c1.4-1.2 2.9-1.2 4.3 0s2.9 1.2 4.3 0 2.9-1.2 4.3 0 2.9 1.2 4.1 0|M3.5 19.5c1.4-1.2 2.9-1.2 4.3 0s2.9 1.2 4.3 0 2.9-1.2 4.3 0 2.9 1.2 4.1 0',
+  ice: 'M8.5 4l4.2 12.2c.4 1.1 1.3 1.8 2.5 1.8h4.3|M4.5 20.5h15|e:7.5,18,2.2,1',
+  other: 'r:4.5,7,15,10,2|M12 7v10|c:12,12,2.2',
+  stadium: 'e:12,10,8.5,3.5|M3.5 10v5c0 1.9 3.8 3.5 8.5 3.5s8.5-1.6 8.5-3.5v-5|M12 18.5v-4.3|M7 17.8v-3.9|M17 17.8v-3.9',
+  arena: 'M3.5 18.5V12c0-3.9 3.8-6.5 8.5-6.5s8.5 2.6 8.5 6.5v6.5z|M3.5 14h17|M8.5 18.5V14|M15.5 18.5V14',
+  centre: 'M4 19.5V10l8-4.5 8 4.5v9.5z|M9.5 19.5v-5h5v5',
 }
-export const iconFor = (k: Kind) => ({ url: svg(BODIES[k] ?? BODIES.other!, hex(k)), width: 64, height: 64, id: 'sp-' + k, mask: false })
+/** Courts / pitches: a smaller, quieter chip — rounded-square glass, glyph in the sport's colour (no dot). */
+const chip = (glyph: string, color: string) =>
+  'data:image/svg+xml;charset=utf-8,' +
+  encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">` +
+      `<defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2a2d34" stop-opacity=".9"/><stop offset="1" stop-color="#0c0d10" stop-opacity=".9"/></linearGradient></defs>` +
+      `<rect x="5" y="5" width="54" height="54" rx="17" fill="url(#g)" stroke="${color}" stroke-opacity=".55" stroke-width="2"/>` +
+      `<g transform="translate(12 12) scale(1.667)" fill="none" stroke="${color}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${shapeSvg(glyph)}</g>` +
+      `</svg>`,
+  )
+export const pitchIconFor = (k: Kind) => ({ url: chip(BODIES[k] ?? BODIES.other!, hex(k)), width: 64, height: 64, id: 'pc-' + k, mask: false })
+export const iconFor = (k: Kind) => ({ url: svg(BODIES[k] ?? BODIES.other!, hex(k)), width: 64, height: 64, id: 'sp2-' + k, mask: false })
 
 const DAY = new Intl.DateTimeFormat(undefined, { weekday: 'short' })
 const HM = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' })

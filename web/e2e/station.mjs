@@ -6,7 +6,7 @@ const ctx = await b.newContext({ viewport: { width: 1440, height: 900 }, deviceS
 await ctx.addInitScript(() => localStorage.setItem('opinion:city2', JSON.stringify('bgd')))
 const p = await ctx.newPage()
 const errs = []; p.on('pageerror', (e) => errs.push(e.message))
-await p.goto('http://localhost:4701'); await p.waitForFunction(() => window.__map?.loaded(), null, { timeout: 120000 }); await p.waitForTimeout(6000)
+await p.goto((process.argv[2] ?? 'http://localhost:4702')); await p.waitForFunction(() => window.__map?.loaded(), null, { timeout: 120000 }); await p.waitForTimeout(6000)
 await p.screenshot({ path: OUT + 'bgd-city.png' })
 const views = [
   ['front', { center: [20.4560, 44.8090], zoom: 17.4, pitch: 62, bearing: 150 }],

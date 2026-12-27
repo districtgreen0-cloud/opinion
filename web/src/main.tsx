@@ -4,8 +4,11 @@ import './index.css'
 import App from './App'
 import { installClickFx } from './lib/fx'
 import { reportFatal } from './lib/bootGuard'
+import { registerSW, wireDeepLinks } from './lib/push'
 
 installClickFx()
+registerSW() // push notifications (calls / messages when the app is closed)
+wireDeepLinks() // a tapped notification opens its chat
 
 /** A render crash anywhere shows the boot-guard report instead of a black screen. */
 class Fatal extends Component<{ children: ReactNode }, { failed: boolean }> {

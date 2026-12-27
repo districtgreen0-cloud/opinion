@@ -119,6 +119,8 @@ export class Globe {
   private arcMats: THREE.ShaderMaterial[] = []
   private pins: THREE.Mesh[] = []
   private solFill: THREE.MeshBasicMaterial | null = null
+  private solLines: THREE.LineBasicMaterial | null = null
+  private pinDots: THREE.Mesh[] = []
   private idle = 0.9
   private target = new THREE.Euler()
   private visible = true
@@ -128,6 +130,8 @@ export class Globe {
   private ro: ResizeObserver
   private disposables: { dispose(): void }[] = []
   private pointer = { x: 0, y: 0 }
+  /** Camera distance at rest; the hero fits it to the compass size so the globe never overflows a phone. */
+  private baseZ = 4.6
 
   constructor(private canvas: HTMLCanvasElement, private opts: GlobeOpts) {
     const desktop = matchMedia('(min-width: 900px)').matches
@@ -183,8 +187,8 @@ export class Globe {
       m.lookAt(p.clone().multiplyScalar(2))
       this.root.add(m); this.pins.push(m)
       const dotGeo = new THREE.CircleGeometry(0.007, 16)
-      const dot = new THREE.Mesh(dotGeo, new THREE.MeshBasicMaterial({ color: 0xffffff }))
-      dot.position.copy(p); dot.lookAt(p.clone().multiplyScalar(2)); this.root.add(dot)
+      const dot = new THREE.Mesh(dotGeo, new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true }))
+      dot.position.copy(p); dot.lookAt(p.clone().multiplyScalar(2)); this.root.add(dot); this.pinDots.push(dot)
       this.disposables.push(dotGeo, dot.material as THREE.Material, m.material as THREE.Material)
     }
 
@@ -207,6 +211,7 @@ export class Globe {
       const spokes = tint(new THREE.BufferGeometry().setFromPoints(hexPts(R).flatMap((v) => [v.clone().multiplyScalar(0.6), v])), R)
       const fillGeo = tint(new THREE.ShapeGeometry(new THREE.Shape(hexPts(R).map((v) => new THREE.Vector2(v.x, v.y)))), R)
       this.solFill = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.28, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending })
+      this.solLines = lineMat
       g.add(new THREE.LineLoop(outer, lineMat), new THREE.LineLoop(inner, lineMat), new THREE.LineSegments(spokes, lineMat), new THREE.Mesh(fillGeo, this.solFill))
       const p = llToVec(CITIES[0].lat, CITIES[0].lon, 1.008)
       g.position.copy(p)
@@ -261,6 +266,14 @@ export class Globe {
     if (!w || !h) return
     this.renderer.setSize(w, h, false)
     this.camera.aspect = w / h
+    if (this.opts.dive) {
+      // Match the CSS compass: min(118vmin, 1180px, 86vw). Its inner ring sits just outside the globe,
+      // so the globe's on-screen radius is ~0.292 of the compass size (same ratio as on desktop).
+      const ring = Math.min(1.18 * Math.min(w, h), 1180, 0.86 * w)
+      const t = (0.292 * ring * Math.tan(THREE.MathUtils.degToRad(35 / 2))) / (h / 2)
+      this.baseZ = 1 / Math.sin(Math.atan(t))
+      this.camera.position.z = THREE.MathUtils.lerp(this.baseZ, 1.05, this.state.dive ** 2)
+    }
     this.camera.updateProjectionMatrix()
     if (this.opts.static) this.render(0)
   }
@@ -289,20 +302,27 @@ export class Globe {
     this.root.rotation.y = THREE.MathUtils.lerp(this.idle + py, tY, ease) + s.spin
     this.root.rotation.x = THREE.MathUtils.lerp(0.32 + px, this.target.x, ease)
     if (this.opts.dive) {
-      this.camera.position.z = THREE.MathUtils.lerp(4.6, 1.05, d * d)
+      this.camera.position.z = THREE.MathUtils.lerp(this.baseZ, 1.05, d * d)
       this.camera.fov = THREE.MathUtils.lerp(35, 70, d)
       this.camera.updateProjectionMatrix()
     }
     this.pointsMat.uniforms.uDive.value = d
 
     // Solana hex breathes.
-    if (this.solFill) this.solFill.opacity = 0.18 + 0.16 * (0.5 + 0.5 * Math.sin(t * 2.2))
+    // As the camera dives, city pins would balloon into huge white discs (worst on narrow phones):
+    // fade them out early, and fade the London Solana hex just before the hex scene takes over.
+    const pinFade = 1 - THREE.MathUtils.smoothstep(d, 0.22, 0.42)
+    const solFade = 1 - THREE.MathUtils.smoothstep(d, 0.55, 0.72)
+    this.pinDots.forEach((m) => { (m.material as THREE.MeshBasicMaterial).opacity = pinFade; m.visible = pinFade > 0.01 })
+    if (this.solLines) this.solLines.opacity = 0.95 * solFade
+    if (this.solFill) this.solFill.opacity = (0.18 + 0.16 * (0.5 + 0.5 * Math.sin(t * 2.2))) * solFade
 
     // Pins pulse.
     this.pins.forEach((p, i) => {
       const k = (t * 0.6 + i * 0.21) % 1
       p.scale.setScalar(1 + k * 2.2)
-      ;(p.material as THREE.MeshBasicMaterial).opacity = 1 - k
+      ;(p.material as THREE.MeshBasicMaterial).opacity = (1 - k) * pinFade
+      p.visible = pinFade > 0.01
     })
 
     // Arcs draw in sequence, then their tails chase.

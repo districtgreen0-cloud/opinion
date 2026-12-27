@@ -1,13 +1,13 @@
 // Sports tab: fixtures list, stadium footprints/icons/labels, game tags, venue click, iPhone. Usage: node e2e/sports.mjs [url]
 import { chromium, webkit, devices } from 'playwright-core'
-const URL_ = process.argv[2] ?? 'https://opinion-london.calderabalkan.workers.dev'
+const URL_ = process.argv[2] ?? 'http://localhost:4702'
 const OUT = new URL('./shots/', import.meta.url).pathname
 const R = {}, errs = []
 const b = await chromium.launch({ executablePath: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', headless: true })
 const p = await (await b.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 })).newPage()
 p.on('pageerror', (e) => errs.push(e.message))
 p.on('console', (m) => m.type() === 'error' && errs.push('console ' + m.text().slice(0, 160)))
-await p.goto(URL_); await p.waitForFunction(() => window.__map?.loaded(), null, { timeout: 120000 }); await p.waitForTimeout(4000)
+await p.goto(URL_); await p.waitForFunction(() => window.__map?.loaded(), null, { timeout: 120000 }); await p.evaluate(() => { const s = window.__store?.getState(); if (s && !s.entered) s.openCity(s.city) }); await p.waitForTimeout(2500) /* app opens on the world map; these checks need a city */; await p.waitForTimeout(4000)
 const tabs = p.getByRole('tablist', { name: 'Show on map' })
 R.tabs = (await tabs.innerText()).replace(/\n/g, ' ')
 await tabs.getByRole('tab', { name: /^Sports/i }).click(); await p.waitForTimeout(2500)
@@ -28,8 +28,8 @@ await p.locator('section').first().getByRole('button', { name: 'Close' }).click(
 await p.evaluate(() => window.__map.jumpTo({ center: [-0.1527, 51.5313], zoom: 16, pitch: 55, bearing: 0 })); await p.waitForTimeout(6000)
 await p.screenshot({ path: OUT + 'sports-courts.png' })
 // Belgrade
-await p.getByRole('button', { name: /London/ }).first().click(); await p.waitForTimeout(400)
-await p.getByRole('button', { name: /Beograd|Belgrade/ }).first().click(); await p.waitForTimeout(9000)
+await p.getByRole('textbox', { name: 'Search cities, places or coordinates' }).fill('Beograd'); await p.waitForTimeout(1500)
+await p.getByRole('listbox', { name: 'Search results' }).getByRole('button').first().click(); await p.waitForTimeout(9000)
 await tabs.getByRole('tab', { name: /^Sports/i }).click(); await p.waitForTimeout(2500)
 R.bgdGames = await rail.locator('li', { hasText: /🏟/ }).count()
 R.bgdVenues = (await rail.innerText()).match(/Rajko|Partizan|Arena|arena/g)?.length ?? 0
@@ -40,7 +40,7 @@ await b.close()
 const w = await webkit.launch()
 const m = await (await w.newContext({ ...devices['iPhone 15'] })).newPage()
 m.on('pageerror', (e) => errs.push('iphone ' + e.message))
-await m.goto(URL_); await m.waitForFunction(() => window.__map?.loaded(), null, { timeout: 120000 }); await m.waitForTimeout(4000)
+await m.goto(URL_); await m.waitForFunction(() => window.__map?.loaded(), null, { timeout: 120000 }); await m.evaluate(() => { const s = window.__store?.getState(); if (s && !s.entered) s.openCity(s.city) }); await m.waitForTimeout(2500) /* app opens on the world map; these checks need a city */; await m.waitForTimeout(4000)
 const mt = m.getByRole('tablist', { name: 'Show on map' })
 const box = await mt.boundingBox()
 await mt.getByRole('tab', { name: /^Sports/i }).click(); await m.waitForTimeout(3000)

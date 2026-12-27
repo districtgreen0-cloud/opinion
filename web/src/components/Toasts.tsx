@@ -5,7 +5,7 @@ const TONE = { ember: '#ff5a1f', violet: '#b26bff', mint: '#3dffa8' }
 export default function Toasts() {
   const toasts = useStore((s) => s.toasts)
   return (
-    <div className="pointer-events-none fixed inset-x-0 top-[118px] md:top-[128px] z-40 flex flex-col items-center gap-2 px-3" aria-live="polite">
+    <div className="pointer-events-none fixed inset-x-0 top-[118px] md:top-[128px] z-[80] flex flex-col items-center gap-2 px-3" aria-live="polite">
       {toasts.map((t) => (
         <div
           key={t.id}

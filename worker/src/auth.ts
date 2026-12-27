@@ -43,16 +43,68 @@ function safeEqual(a: string, b: string): boolean {
   return x.byteLength === y.byteLength && crypto.subtle.timingSafeEqual(x, y);
 }
 
+// ---------- profile: social links ----------
+
+export type Socials = Partial<Record<"instagram" | "x" | "youtube" | "tiktok" | "linkedin" | "website", string>>
+const SOCIAL_RE: Record<Exclude<keyof Socials, "website">, RegExp> = {
+  instagram: /^[A-Za-z0-9._]{1,30}$/,
+  x: /^[A-Za-z0-9_]{1,15}$/,
+  youtube: /^[A-Za-z0-9._-]{1,100}$/,
+  tiktok: /^[A-Za-z0-9._]{1,24}$/,
+  linkedin: /^[A-Za-z0-9\-_%]{3,100}$/,
+}
+export function parseSocials(v: string | null): Socials {
+  if (!v) return {}
+  try {
+    const o = JSON.parse(v)
+    return o && typeof o === "object" ? (o as Socials) : {}
+  } catch {
+    return {}
+  }
+}
+/** Usernames only (people paste full URLs or "@name" — strip those); the website must be http(s). */
+function cleanSocials(v: unknown): { ok: Socials } | { error: string } {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return { error: "shape" }
+  const out: Socials = {}
+  for (const [k, raw] of Object.entries(v as Record<string, unknown>)) {
+    if (!(k in SOCIAL_RE) && k !== "website") continue
+    const s0 = str(raw)?.trim() ?? ""
+    if (!s0) continue
+    if (k === "website") {
+      const withProto = /^https?:\/\//i.test(s0) ? s0 : `https://${s0}`
+      let u: URL
+      try {
+        u = new URL(withProto)
+      } catch {
+        return { error: k }
+      }
+      if (!/^https?:$/.test(u.protocol) || !u.hostname.includes(".") || withProto.length > 200) return { error: k }
+      out.website = u.toString()
+      continue
+    }
+    const name = s0
+      .replace(/^(https?:\/\/)?([a-z0-9-]+\.)*(instagram|x|twitter|youtube|tiktok|linkedin)\.com\//i, "")
+      .replace(/^in\//i, "")
+      .replace(/^@/, "")
+      .replace(/[/?#].*$/, "")
+    if (!SOCIAL_RE[k as Exclude<keyof Socials, "website">].test(name)) return { error: k }
+    out[k as keyof Socials] = name
+  }
+  return { ok: out }
+}
+
 // ---------- accounts ----------
 
 interface AccountRow {
   id: string; email: string | null; google_sub: string | null; name: string | null; picture: string | null;
   handle: string; avatar: string; email_login: number; created_at: number; welcomed_at: number | null; opinion_at: number | null;
+  first_name?: string | null; last_name?: string | null; bio?: string | null; socials?: string | null;
 }
 const toAccount = (r: AccountRow): Account => ({
   id: r.id, email: r.email, name: r.name, picture: r.picture, handle: r.handle, avatar: r.avatar,
   providers: [...(r.google_sub ? (["google"] as const) : []), ...(r.email_login ? (["email"] as const) : [])],
   createdAt: r.created_at, opinionAt: r.opinion_at ?? null,
+  firstName: r.first_name ?? null, lastName: r.last_name ?? null, bio: r.bio ?? null, socials: parseSocials(r.socials ?? null),
 });
 
 const isUnique = (e: unknown) => /UNIQUE|constraint/i.test(String(e));
@@ -402,15 +454,32 @@ async function patchMe(req: Request, env: Env, ctx: ExecutionContext): Promise<R
     if (a === null || a.length > 64) return err(req, "invalid", 400, { field: "avatar" });
     avatar = a;
   }
+  // profile fields (optional; "" clears)
+  const prof = { first_name: row.first_name ?? null, last_name: row.last_name ?? null, bio: row.bio ?? null, socials: row.socials ?? null }
+  for (const [k, f, max] of [["firstName", "first_name", 40], ["lastName", "last_name", 40], ["bio", "bio", 300]] as const) {
+    if (body[k] === undefined) continue
+    const v = str(body[k])
+    if (v === null) return err(req, "invalid", 400, { field: k })
+    const t = v.replace(/\s+/g, " ").trim()
+    if (t.length > max) return err(req, "invalid", 400, { field: k })
+    prof[f] = t || null
+  }
+  if (body.bio !== undefined && prof.bio) prof.bio = (str(body.bio) ?? "").trim().replace(/\n{3,}/g, "\n\n").slice(0, 300) || null
+  if (body.socials !== undefined) {
+    const r = cleanSocials(body.socials)
+    if ("error" in r) return err(req, "invalid", 400, { field: `socials.${r.error}` })
+    prof.socials = Object.keys(r.ok).length ? JSON.stringify(r.ok) : null
+  }
   try {
-    await env.DB.prepare("UPDATE accounts SET handle = ?, avatar = ? WHERE id = ?").bind(handle, avatar, row.id).run();
+    await env.DB.prepare("UPDATE accounts SET handle = ?, avatar = ?, first_name = ?, last_name = ?, bio = ?, socials = ? WHERE id = ?")
+      .bind(handle, avatar, prof.first_name, prof.last_name, prof.bio, prof.socials, row.id).run();
   } catch (e) {
     if (isUnique(e)) return err(req, "handle_taken", 409);
     throw e;
   }
   // the new name / avatar follows the account everywhere it already appears
   if (handle !== row.handle || avatar !== row.avatar) ctx.waitUntil(renameEverywhere(env, row.id, handle, avatar));
-  return json(req, { account: toAccount({ ...row, handle, avatar }) });
+  return json(req, { account: toAccount({ ...row, handle, avatar, ...prof }) });
 }
 
 async function logout(req: Request, env: Env): Promise<Response> {
@@ -431,6 +500,22 @@ export async function handleAuth(req: Request, env: Env, ctx: ExecutionContext, 
     return account ? json(req, { account }) : err(req, "unauthenticated", 401);
   }
   if (path === "/api/auth/me" && m === "PATCH") return patchMe(req, env, ctx);
+  // public profile: what other people see on the profile card (never the email)
+  const pm = path.match(/^\/api\/profile\/([^/]{1,64})$/);
+  if (pm && m === "GET") {
+    const handle = decodeURIComponent(pm[1]!);
+    const r = await env.DB.prepare("SELECT id, handle, avatar, created_at, first_name, last_name, bio, socials FROM accounts WHERE handle = ?1 OR handle = '@' || ?1 OR '@' || handle = ?1")
+      .bind(handle).first<{ id: string; handle: string; avatar: string; created_at: number; first_name: string | null; last_name: string | null; bio: string | null; socials: string | null }>();
+    if (!r) return err(req, "not_found", 404);
+    const now = Date.now();
+    const [hosted, attended] = await Promise.all([
+      env.DB.prepare("SELECT COUNT(*) AS n FROM user_events WHERE account_id = ? AND cancelled = 0").bind(r.id).first<{ n: number }>(),
+      env.DB.prepare("SELECT COUNT(*) AS n FROM event_guests g JOIN user_events e ON e.id = g.event_id WHERE g.account_id = ?1 AND g.status = 'going' AND e.account_id != ?1 AND e.cancelled = 0 AND e.ends_at < ?2").bind(r.id, now).first<{ n: number }>(),
+    ]);
+    return json(req, {
+      profile: { handle: r.handle, avatar: r.avatar, firstName: r.first_name, lastName: r.last_name, bio: r.bio, socials: parseSocials(r.socials), joinedAt: r.created_at, hosted: hosted?.n ?? 0, attended: attended?.n ?? 0 },
+    });
+  }
   if (path === "/api/auth/logout" && m === "POST") return logout(req, env);
   return null;
 }

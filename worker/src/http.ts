@@ -8,7 +8,7 @@ export function corsHeaders(req: Request): HeadersInit {
   const origin = req.headers.get("Origin");
   const h: Record<string, string> = {
     "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, OPTIONS",
-    "Access-Control-Allow-Headers": "Content-Type",
+    "Access-Control-Allow-Headers": "Content-Type, X-ZK-Fp, X-ZK-Ts, X-ZK-Sig",
     "Access-Control-Max-Age": "86400",
     Vary: "Origin",
   };

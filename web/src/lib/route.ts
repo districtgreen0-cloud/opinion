@@ -8,7 +8,7 @@ export type Step = { text: string; icon: string; dist: number; duration: number;
 export type Route = { coords: LngLat[]; cum: number[]; distance: number; duration: number; steps: Step[]; mode: NavMode }
 
 const PROFILE: Record<NavMode, string> = { foot: 'routed-foot', bike: 'routed-bike', car: 'routed-car' }
-export const MODE_LABEL: Record<NavMode, string> = { foot: '🚶 Walk', bike: '🚲 Bike', car: '🚗 Car' }
+export const MODE_LABEL: Record<NavMode, string> = { foot: 'Walk', bike: 'Bike', car: 'Car' }
 
 const R = 6371000
 export function meters(a: LngLat, b: LngLat) {

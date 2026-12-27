@@ -1,6 +1,6 @@
 // Memories: camera-only capture per hex, 1 per hex, 3 per day, shown only inside the hex. Usage: node e2e/memories.mjs [url]
 import { chromium, webkit, devices } from 'playwright-core'
-const URL_ = process.argv[2] ?? 'http://localhost:4701'
+const URL_ = process.argv[2] ?? 'http://localhost:4702'
 const OUT = new URL('./shots/', import.meta.url).pathname
 const errs = [], R = {}
 const init = () => { sessionStorage.setItem('opinion:splash', '1'); sessionStorage.setItem('opinion:entered', '1') }
@@ -9,14 +9,14 @@ const ctx = await b.newContext({ viewport: { width: 1440, height: 900 }, deviceS
 const p = await ctx.newPage()
 p.on('pageerror', (e) => errs.push(e.message))
 await p.addInitScript(init)
-await p.goto(URL_); await p.waitForFunction(() => window.__map?.loaded(), null, { timeout: 120000 }); await p.waitForTimeout(3000)
+await p.goto(URL_); await p.waitForFunction(() => window.__map?.loaded(), null, { timeout: 120000 }); await p.evaluate(() => { const s = window.__store?.getState(); if (s && !s.entered) s.openCity(s.city) }); await p.waitForTimeout(2500) /* app opens on the world map; these checks need a city */; await p.waitForTimeout(3000)
 const spots = [[-0.1172, 51.5108], [-0.1200, 51.5113], [-0.1145, 51.5101], [-0.1225, 51.5120]]
 async function openHex([lng, lat], first) {
   await p.evaluate(([lng, lat]) => window.__map.jumpTo({ center: [lng, lat], zoom: 17, pitch: 0, bearing: 0 }), [lng, lat]); await p.waitForTimeout(1200)
   const [x, y] = await p.evaluate(([lng, lat]) => { const q = window.__map.project([lng, lat]); return [q.x, q.y] }, [lng, lat])
   await p.mouse.click(x, y); await p.waitForTimeout(700)
   const sheet = p.locator('section').first()
-  await sheet.getByRole('button', { name: /Teleport here/ }).click().catch(() => {}); await p.waitForTimeout(400)
+  await sheet.getByRole('button', { name: /Teleport/ }).click().catch(() => {}); await p.waitForTimeout(400)
   await sheet.getByRole('tab', { name: /^Memories/ }).click(); await p.waitForTimeout(400)
   return sheet
 }
@@ -55,12 +55,12 @@ const w = await webkit.launch()
 const m = await (await w.newContext({ ...devices['iPhone 15'] })).newPage()
 m.on('pageerror', (e) => errs.push('iphone ' + e.message))
 await m.addInitScript(init)
-await m.goto(URL_); await m.waitForFunction(() => window.__map?.loaded(), null, { timeout: 120000 }); await m.waitForTimeout(3000)
+await m.goto(URL_); await m.waitForFunction(() => window.__map?.loaded(), null, { timeout: 120000 }); await m.evaluate(() => { const s = window.__store?.getState(); if (s && !s.entered) s.openCity(s.city) }); await m.waitForTimeout(2500) /* app opens on the world map; these checks need a city */; await m.waitForTimeout(3000)
 await m.evaluate(() => window.__map.jumpTo({ center: [-0.1172, 51.5108], zoom: 17, pitch: 0 })); await m.waitForTimeout(1200)
 const [x, y] = await m.evaluate(() => { const q = window.__map.project([-0.1172, 51.5108]); return [q.x, q.y] })
 await m.mouse.click(x, y); await m.waitForTimeout(800)
 const ms = m.locator('section').first()
-await ms.getByRole('button', { name: /Teleport here/ }).click().catch(() => {}); await m.waitForTimeout(300)
+await ms.getByRole('button', { name: /Teleport/ }).click().catch(() => {}); await m.waitForTimeout(300)
 await ms.getByRole('tab', { name: /^Memories/ }).click(); await m.waitForTimeout(500)
 await m.screenshot({ path: OUT + 'mem-iphone.png' })
 console.log('iphone tabs', (await ms.getByRole('tablist', { name: 'Hex sections' }).innerText()).replace(/\n/g, ' '), 'errs', JSON.stringify(errs))

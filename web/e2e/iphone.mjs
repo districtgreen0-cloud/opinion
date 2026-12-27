@@ -1,6 +1,6 @@
 // iPhone (WebKit engine) smoke test against a URL. Usage: node e2e/iphone.mjs [url]
 import { webkit, devices } from 'playwright-core'
-const URL_ = process.argv[2] ?? 'https://opinion-london.calderabalkan.workers.dev'
+const URL_ = process.argv[2] ?? 'http://localhost:4702'
 const OUT = new URL('./shots/', import.meta.url).pathname
 const b = await webkit.launch()
 const ctx = await b.newContext({ ...devices['iPhone 15'] })

@@ -4,9 +4,8 @@ import { useStore } from '../store'
 import { startTracking } from '../hooks/useGeolocation'
 import { bearing as bearingTo, fetchRoute, fmtDist, fmtDur, kmh, mapLinks, meters, pointAt, progress, reversePlace, viaRoads, type LngLat, type NavMode } from '../lib/route'
 import { mapHandle } from '../map/handle'
-import { reduced } from './bits'
+import { reduced, Icon } from './bits'
 
-const SIM_SPEED: Record<NavMode, number> = { foot: 1.4 * 6, bike: 4.5 * 5, car: 11 * 4 } // m/s, sped up for demos
 const OFF_ROUTE_M = 45
 const ARRIVE_M = 22
 const MODE_WORD: Record<NavMode, string> = { foot: 'walk', bike: 'ride', car: 'drive' }
@@ -18,12 +17,38 @@ export default function NavHUD() {
   const acc = useStore((s) => s.geoAcc)
   const speed = useStore((s) => s.geoSpeed)
   const geoError = useStore((s) => s.geoError)
+  const geoStatus = useStore((s) => s.geoStatus)
   const top = useRef<HTMLDivElement>(null)
   const [err, setErr] = useState<string | null>(null)
   const [list, setList] = useState(false)
   const offCount = useRef(0)
   const lastRoute = useRef(0)
-  const here: LngLat | null = pos ? [pos.lng, pos.lat] : null
+  // real navigation runs on live GPS only (a teleported demo position never drives a route)
+  const here: LngLat | null = pos?.source === 'gps' ? [pos.lng, pos.lat] : null
+
+  // starting a trip switches live GPS on; keep the screen awake while navigating
+  useEffect(() => {
+    if (!nav) return
+    if (!useStore.getState().tracking) startTracking()
+    let lock: { release: () => Promise<void> } | null = null
+    let alive = true
+    const wake = () =>
+      (navigator as Navigator & { wakeLock?: { request: (t: 'screen') => Promise<{ release: () => Promise<void> }> } }).wakeLock
+        ?.request('screen')
+        .then((l) => {
+          if (alive) lock = l
+          else l.release().catch(() => {})
+        })
+        .catch(() => {})
+    wake()
+    const onVis = () => document.visibilityState === 'visible' && wake() // the lock drops when the tab is hidden
+    document.addEventListener('visibilitychange', onVis)
+    return () => {
+      alive = false
+      document.removeEventListener('visibilitychange', onVis)
+      lock?.release().catch(() => {})
+    }
+  }, [nav?.key])
 
   // (re)route when the destination or mode changes
   useEffect(() => {
@@ -72,29 +97,14 @@ export default function NavHUD() {
       useStore.getState().endNav()
       return
     }
-    offCount.current = prog.off > OFF_ROUTE_M ? offCount.current + 1 : 0
+    // only trust "off route" when the fix is precise enough (indoor / Wi-Fi fixes wander by 50 m+)
+    offCount.current = prog.off > OFF_ROUTE_M && (acc ?? 999) <= OFF_ROUTE_M ? offCount.current + 1 : 0
     if (offCount.current >= 2 && Date.now() - lastRoute.current > 12_000) {
       offCount.current = 0
       useStore.getState().patchNav({ route: null })
       useStore.getState().toast('Rerouting…')
     }
-  }, [prog, nav, route, here, remaining])
-
-  // simulator: drives the dot along the route (demo / desktop)
-  useEffect(() => {
-    if (!nav?.simulate || !route) return
-    let along = prog?.along ?? 0
-    let last = performance.now()
-    const id = setInterval(() => {
-      const now = performance.now()
-      along += (SIM_SPEED[route.mode] * (now - last)) / 1000
-      last = now
-      const [lng, lat] = pointAt(route, along)
-      useStore.getState().setPos({ lat, lng, source: 'teleport' })
-    }, 250)
-    return () => clearInterval(id)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [nav?.simulate, route])
+  }, [prog, nav, route, here, remaining, acc])
 
   // follow camera: chase the dot, look 40 m ahead along the route
   useEffect(() => {
@@ -143,22 +153,14 @@ export default function NavHUD() {
         <div className="glass-strong rounded-2xl p-3" style={{ background: 'var(--panel-solid)' }}>
           {!here ? (
             <div>
-              <div className="text-[14px] font-semibold text-white">Where are you starting?</div>
+              <div className="text-[14px] font-semibold text-white">{geoStatus === 'asking' ? 'Finding your location…' : 'Turn on location to navigate'}</div>
+              <p className="mt-1 text-[11.5px] leading-snug text-fog">Directions follow your live GPS position, step by step.</p>
               {geoError && <p className="mt-1 text-[11.5px] leading-snug text-[#ff8a8a]">{geoError}</p>}
-              <div className="mt-2 flex gap-2">
-                <button onClick={() => startTracking()} className="btn-black !rounded-xl !px-3 !py-1.5 text-[12px]">
-                  📍 Use my location
+              {geoStatus !== 'asking' && (
+                <button onClick={() => startTracking()} className="btn-black mt-2 !rounded-xl !px-3 !py-1.5 text-[12px]">
+                  <span className="inline-ic"><Icon name="pin" className="h-3.5 w-3.5" />Use my location</span>
                 </button>
-                <button
-                  onClick={() => {
-                    const c = mapHandle.current?.getCenter()
-                    if (c) s.setPos({ lat: c.lat, lng: c.lng, source: 'teleport' })
-                  }}
-                  className="btn-black !rounded-xl !px-3 !py-1.5 text-[12px]"
-                >
-                  From map centre · demo
-                </button>
-              </div>
+              )}
             </div>
           ) : nav.status === 'routing' ? (
             <div className="text-[14px] text-white">Finding the best {MODE_WORD[nav.mode]}…</div>
@@ -187,11 +189,11 @@ export default function NavHUD() {
         <div className="glass-strong rounded-2xl p-3" style={{ background: 'var(--panel-solid)' }}>
           <div className="flex items-center justify-between gap-2">
             <div className="min-w-0">
-              <div className="truncate text-[13px] font-medium text-white">→ {nav.name}</div>
+              <div className="inline-ic max-w-full truncate text-[13px] font-medium text-white"><Icon name="pin" className="h-3.5 w-3.5 text-[#14f195]" /><span className="truncate">{nav.name}</span></div>
               <div className="num mt-0.5 text-[12px] text-fog">
                 {route && remaining !== null && etaMs !== null ? (
                   <>
-                    <b className="text-[#14f195]">{fmtDur(etaMs / 1000)}</b> · {fmtDist(remaining)} · arrive {eta?.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                    <b className="text-[#14f195]">{fmtDur(etaMs / 1000)}</b> · {fmtDist(remaining)} · arrive {eta?.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}
                   </>
                 ) : (
                   '—'
@@ -212,30 +214,27 @@ export default function NavHUD() {
               <button
                 key={m}
                 onClick={() => s.patchNav({ mode: m, route: null })}
-                className={`flex-1 rounded-lg py-1.5 text-[11.5px] transition ${nav.mode === m ? 'bg-white/[.12] text-white ring-1 ring-white/20' : 'text-fog hover:text-white'}`}
+                className={`grid flex-1 place-items-center rounded-lg py-1.5 text-[11.5px] transition ${nav.mode === m ? 'bg-white/[.12] text-white ring-1 ring-white/20' : 'text-fog hover:text-white'}`}
                 aria-pressed={nav.mode === m}
+                aria-label={m === 'foot' ? 'Walk' : m === 'bike' ? 'Ride a bike' : 'Drive'}
+                title={m === 'foot' ? 'Walk' : m === 'bike' ? 'Bike' : 'Drive'}
               >
-                {m === 'foot' ? '🚶' : m === 'bike' ? '🚲' : '🚗'}
+                <Icon name={m === 'foot' ? 'walk' : m === 'bike' ? 'bike' : 'car'} className="h-4 w-4" />
               </button>
             ))}
             {route && (
               <button onClick={() => setList((v) => !v)} className={`btn-black !rounded-lg !px-2.5 !py-1.5 text-[11px] ${list ? '!border-white/40' : ''}`} aria-expanded={list}>
-                ☰ Steps
+                <span className="inline-ic"><Icon name="menu" className="h-3.5 w-3.5" />Steps</span>
               </button>
             )}
             {route && (
-              <button onClick={overview} className="btn-black !rounded-lg !px-2.5 !py-1.5 text-[11px]" title="See the whole route">
-                ⤢
+              <button onClick={overview} className="btn-black !rounded-lg !px-2.5 !py-1.5 text-[11px]" title="See the whole route" aria-label="See the whole route">
+                <Icon name="expand" className="h-3.5 w-3.5" />
               </button>
             )}
             {!nav.follow && (
-              <button onClick={() => s.patchNav({ follow: true })} className="btn-black !rounded-lg !px-2.5 !py-1.5 text-[11px]">
-                ◎
-              </button>
-            )}
-            {route && (
-              <button onClick={() => s.patchNav({ simulate: !nav.simulate, follow: true })} className={`btn-black !rounded-lg !px-2.5 !py-1.5 text-[11px] ${nav.simulate ? '!border-[#14f195]/60 !text-[#14f195]' : ''}`} title="Demo: ride the route without moving">
-                {nav.simulate ? '■' : '▶'}
+              <button onClick={() => s.patchNav({ follow: true })} className="btn-black !rounded-lg !px-2.5 !py-1.5 text-[11px]" aria-label="Recenter" title="Recenter">
+                <Icon name="crosshair" className="h-3.5 w-3.5" />
               </button>
             )}
           </div>
