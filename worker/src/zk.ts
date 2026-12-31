@@ -91,11 +91,21 @@ export async function checkSig(req: Request, env: Env, fp: string, path: string,
     const pub = JSON.parse(row.sig_pub) as { x: string; y: string };
     const key = await crypto.subtle.importKey("jwk", { kty: "EC", crv: "P-256", x: pub.x, y: pub.y }, { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"]);
     const ok = await crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, key, unb64u(sig), new TextEncoder().encode(`${req.method} ${path}\n${ts}\n${raw}`));
-    return ok ? null : "bad_signature";
+    if (!ok) return "bad_signature";
   } catch {
     return "bad_signature";
   }
+  // replay guard (verify/OpinionVerify/ZkChat/Replay.lean): each signed request is accepted once
+  const k = await sha256b64(`${fp}\n${req.method} ${path}\n${ts}\n${raw}`);
+  const r = await env.DB.prepare("INSERT OR IGNORE INTO zk_seen (k, at) VALUES (?, ?)").bind(k, now).run();
+  if (!r.meta.changes) return "replayed";
+  if (Math.random() < 0.02) await env.DB.prepare("DELETE FROM zk_seen WHERE at < ?").bind(now - 2 * SIG_WINDOW_MS).run();
+  return null;
 }
+const sha256b64 = async (s: string) => {
+  const d = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)));
+  return btoa(String.fromCharCode(...d));
+};
 
 /** Body text (for the signature) + parsed JSON object, or null. */
 async function readRaw(req: Request, max: number): Promise<{ raw: string; body: Record<string, unknown> } | null> {
@@ -163,6 +173,7 @@ export function validateRoom(id: string, input: unknown, by: unknown, prev: ZkRo
   }
   const cur = keys[String(epoch)];
   if (!cur || !members.every((m) => cur.to[m])) return bad("missing_wrapped_key", "keys");
+  if (!Object.keys(cur.to).every((fp) => members.includes(fp))) return bad("invalid", "keys"); // never wrap the new key for a non-member
 
   return { ok: true, room: { id, kind, name: input.name, members, admin, epoch, keys, updatedAt: now } };
 }
@@ -219,6 +230,8 @@ export class ZkRoom extends DurableObject<Env> {
     if (typeof from !== "string" || !FP_RE.test(from)) return { ok: false, status: 400, error: "invalid", field: "from" };
     if (!room.members.includes(from)) return { ok: false, status: 403, error: "not_a_member" };
     if (typeof epoch !== "number" || !Number.isInteger(epoch) || epoch < 0 || epoch > room.epoch) return { ok: false, status: 400, error: "invalid", field: "epoch" };
+    // current key only (verify/OpinionVerify/ZkChat/Posts.lean): a removed member still holds old keys
+    if (epoch !== room.epoch) return { ok: false, status: 409, error: "stale_epoch" };
     if (!isB64u(iv, IV_LEN)) return { ok: false, status: 400, error: "invalid", field: "iv" };
     if (!isB64u(ct, undefined, MAX_CT)) return { ok: false, status: 400, error: "invalid", field: "ct" };
     const eid = input.id === undefined ? crypto.randomUUID() : input.id;
@@ -254,6 +267,8 @@ export class ZkRoom extends DurableObject<Env> {
     if (typeof from !== "string" || !FP_RE.test(from)) return { ok: false, status: 400, error: "invalid", field: "from" };
     if (!room.members.includes(from)) return { ok: false, status: 403, error: "not_a_member" };
     if (typeof epoch !== "number" || !Number.isInteger(epoch) || epoch < 0 || epoch > room.epoch) return { ok: false, status: 400, error: "invalid", field: "epoch" };
+    // current key only (verify/OpinionVerify/ZkChat/Posts.lean): a removed member still holds old keys
+    if (epoch !== room.epoch) return { ok: false, status: 409, error: "stale_epoch" };
     if (!isB64u(iv, IV_LEN)) return { ok: false, status: 400, error: "invalid", field: "iv" };
     if (!isB64u(ct, undefined, MAX_CT)) return { ok: false, status: 400, error: "invalid", field: "ct" };
     const eid = input.id;
@@ -328,16 +343,21 @@ interface KeyRow { fp: string; handle: string; avatar: string; pub_json: string;
 const toKey = (r: KeyRow): ZkKey => ({ fp: r.fp, handle: r.handle, avatar: r.avatar, pub: JSON.parse(r.pub_json) as ZkKey["pub"], createdAt: r.created_at });
 
 async function postKey(req: Request, env: Env): Promise<Response> {
-  const body = await readJson(req);
-  if (!body) return err(req, "invalid_body", 400);
+  const got = await readRaw(req, 16_384);
+  if (!got) return err(req, "invalid_body", 400);
+  const { raw, body } = got;
   const fp = body.fp, pub = body.pub;
   if (typeof fp !== "string" || !FP_RE.test(fp)) return err(req, "invalid", 400, { field: "fp" });
   if (!isObj(pub) || pub.kty !== "EC" || pub.crv !== "P-256" || !isB64u(pub.x, COORD_LEN) || !isB64u(pub.y, COORD_LEN)) return err(req, "invalid", 400, { field: "pub" });
   if ((await fingerprint(pub.x, pub.y)) !== fp) return err(req, "fp_mismatch", 400, { field: "fp" });
   // signed in: the key is bound to the account, and the handle / avatar come from it (nobody can claim someone else's handle)
   const account = await getAccount(req, env);
-  const handle = account?.handle ?? (clean(str(body.handle) ?? "").slice(0, 32) || "anon");
-  const avatar = account?.avatar ?? (str(body.avatar) ?? "").slice(0, 512);
+  // name / avatar: once the identity has a signing key, only a request signed by it (or by its own account) may change
+  // them, so nobody can relabel someone else's chat identity from its public key alone
+  const owner = await env.DB.prepare("SELECT sig_pub, account_id, handle, avatar FROM zk_keys WHERE fp = ?").bind(fp).first<{ sig_pub: string | null; account_id: string | null; handle: string; avatar: string }>();
+  const mayRename = !owner?.sig_pub || (!!account && owner.account_id === account.id) || (await checkSig(req, env, fp, "/api/zk/keys", raw)) === null;
+  const handle = !mayRename ? owner!.handle : account?.handle ?? (clean(str(body.handle) ?? "").slice(0, 32) || "anon");
+  const avatar = !mayRename ? owner!.avatar : account?.avatar ?? (str(body.avatar) ?? "").slice(0, 512);
   const canon = { kty: "EC", crv: "P-256", x: pub.x, y: pub.y };
   const now = Date.now();
   // signing key: set once per fp. Only the account the key belongs to (or a not-yet-bound key) may set it,
@@ -349,12 +369,44 @@ async function postKey(req: Request, env: Env): Promise<Response> {
     const cur = await env.DB.prepare("SELECT sig_pub, account_id FROM zk_keys WHERE fp = ?").bind(fp).first<{ sig_pub: string | null; account_id: string | null }>();
     if (cur?.sig_pub && cur.sig_pub !== sigPub) return err(req, "sig_key_locked", 409);
     if (cur && cur.account_id && cur.account_id !== account?.id) return err(req, "forbidden", 403);
+    // first signing key: the device must prove it holds the identity's ECDH key (verify/OpinionVerify/ZkChat/Identity.lean).
+    // Without the proof the identity key is still published, just without a signing key (older app versions).
+    if (!cur?.sig_pub && !(await provesKey(env, fp, canon, body.sigPub, body.pop))) sigPub = null;
   }
   await env.DB.prepare(
     "INSERT INTO zk_keys (fp, handle, avatar, pub_json, created_at, account_id, seen_at, sig_pub) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?5, ?7) ON CONFLICT(fp) DO UPDATE SET handle = excluded.handle, avatar = excluded.avatar, account_id = COALESCE(excluded.account_id, zk_keys.account_id), seen_at = excluded.seen_at, sig_pub = COALESCE(zk_keys.sig_pub, excluded.sig_pub)",
   ).bind(fp, handle, avatar, JSON.stringify(canon), now, account?.id ?? null, sigPub).run();
   const row = await env.DB.prepare("SELECT * FROM zk_keys WHERE fp = ?").bind(fp).first<KeyRow>();
   return json(req, row ? toKey(row) : null, 201);
+}
+
+/** One-time ECDH challenge: the device answers with HMAC(ECDH(identity, challenge), fp|sigPub|id). */
+async function challenge(req: Request, env: Env): Promise<Response> {
+  const kp = (await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"])) as CryptoKeyPair;
+  const pub = (await crypto.subtle.exportKey("jwk", kp.publicKey)) as JsonWebKey;
+  const priv = (await crypto.subtle.exportKey("jwk", kp.privateKey)) as JsonWebKey;
+  const id = crypto.randomUUID();
+  const now = Date.now();
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM zk_challenges WHERE at < ?").bind(now - SIG_WINDOW_MS),
+    env.DB.prepare("INSERT INTO zk_challenges (id, priv, at) VALUES (?, ?, ?)").bind(id, JSON.stringify(priv), now),
+  ]);
+  return json(req, { id, pub: { kty: "EC", crv: "P-256", x: pub.x, y: pub.y } });
+}
+
+async function provesKey(env: Env, fp: string, idPub: { x: unknown; y: unknown }, sigPub: { x: string; y: string }, pop: unknown): Promise<boolean> {
+  if (!isObj(pop) || typeof pop.id !== "string" || !isB64u(pop.mac)) return false;
+  const row = await env.DB.prepare("DELETE FROM zk_challenges WHERE id = ? AND at >= ? RETURNING priv").bind(pop.id, Date.now() - SIG_WINDOW_MS).first<{ priv: string }>();
+  if (!row) return false;
+  try {
+    const priv = await crypto.subtle.importKey("jwk", JSON.parse(row.priv) as JsonWebKey, { name: "ECDH", namedCurve: "P-256" }, false, ["deriveBits"]);
+    const pub = await crypto.subtle.importKey("jwk", { kty: "EC", crv: "P-256", x: idPub.x as string, y: idPub.y as string }, { name: "ECDH", namedCurve: "P-256" }, false, []);
+    const bits = await crypto.subtle.deriveBits({ name: "ECDH", public: pub } as unknown as SubtleCryptoDeriveKeyAlgorithm, priv, 256);
+    const hk = await crypto.subtle.importKey("raw", bits, { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
+    return await crypto.subtle.verify("HMAC", hk, unb64u(pop.mac), new TextEncoder().encode(`opinion-zk-pop|${fp}|${sigPub.x}|${sigPub.y}|${pop.id}`));
+  } catch {
+    return false;
+  }
 }
 
 async function getKeys(req: Request, env: Env, url: URL, fp: string | null): Promise<Response> {
@@ -466,6 +518,7 @@ export async function handleZk(req: Request, env: Env, url: URL, path: string, m
 
   if (path === "/api/zk/rooms") return m === "GET" ? listRooms(req, env, url) : err(req, "method_not_allowed", 405);
 
+  if (path === "/api/zk/challenge") return m === "POST" ? challenge(req, env) : err(req, "method_not_allowed", 405);
   if (path === "/api/zk/turn") return m === "GET" ? turn(req, env) : err(req, "method_not_allowed", 405);
 
   const r = path.match(/^\/api\/zk\/rooms\/([^/]+)(?:\/(messages|ws|signal|notify))?$/);

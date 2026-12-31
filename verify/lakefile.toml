@@ -1,0 +1,10 @@
+name = "opinion-verify"
+version = "0.1.0"
+defaultTargets = ["OpinionVerify"]
+
+[[lean_lib]]
+name = "OpinionVerify"
+
+[[lean_exe]]
+name = "vectors"
+root = "Vectors"

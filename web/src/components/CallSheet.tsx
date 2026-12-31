@@ -3,6 +3,7 @@ import { useZk } from '../zkStore'
 import { safetyNumber, shortFp } from '../lib/zk'
 import { MAX_PEOPLE, acceptCall, declineCall, flipCam, hangUp, ringPeople, setMini, toggleCam, toggleMute, useCall, wireCalls, type Peer } from '../lib/call'
 import { Avatar, Icon } from './bits'
+import { sealed } from '../lib/receipt'
 
 const fmt = (ms: number) => {
   const s = Math.max(0, Math.floor(ms / 1000))
@@ -185,6 +186,9 @@ export default function CallSheet() {
   const inCount = peers.filter((p) => p.status === 'connected').length + 1
   const title = c.group ? (room?.name ?? 'Group call') : (who(solo)?.handle ?? 'Unknown')
   const timer = fmt(now - (c.startedAt ?? now))
+  // call seal: the people who can hear me are exactly my open connections (mesh), re-checked against the room on every change
+  const hearing = peers.filter((p) => p.status === 'connected').map((p) => p.fp)
+  const sealOk = !room || sealed({ members: room.members, peers: hearing })
   const status =
     c.phase === 'incoming'
       ? c.group
@@ -244,16 +248,44 @@ export default function CallSheet() {
         ) : (
           <span className="w-10" />
         )}
-        <button onClick={() => solo && setShowSn((v) => !v)} className="inline-flex items-center gap-1.5 rounded-full border border-[#14f195]/30 bg-black/40 px-3 py-1.5 text-[11.5px] text-[#14f195] backdrop-blur-md" aria-expanded={showSn}>
-          <Icon name="lock" className="h-3.5 w-3.5" draw={false} />
-          End-to-end encrypted
+        <button
+          onClick={() => setShowSn((v) => !v)}
+          className={`inline-flex items-center gap-1.5 rounded-full border bg-black/40 px-3 py-1.5 text-[11.5px] backdrop-blur-md ${sealOk ? 'border-[#14f195]/30 text-[#14f195]' : 'border-[#ff4d5e]/50 text-[#ff8a95]'}`}
+          aria-expanded={showSn}
+          aria-label={c.phase === 'active' ? `Call seal: ${hearing.length} can hear you. Show who` : 'End-to-end encrypted'}
+        >
+          <Icon name={sealOk ? 'lock' : 'shield'} className="h-3.5 w-3.5" draw={false} />
+          {c.phase === 'active' ? (sealOk ? `Sealed · ${hearing.length} can hear you` : 'Seal broken · check who can hear') : 'End-to-end encrypted'}
         </button>
         <span className="w-10" />
       </div>
-      {showSn && sn && (
-        <div className="relative z-10 mx-auto mt-3 max-w-[340px] rounded-2xl border border-white/12 bg-black/60 p-3 text-center backdrop-blur-xl">
-          <div className="font-mono text-[13px] leading-relaxed tracking-wider text-white">{sn}</div>
-          <p className="mt-1.5 text-[11px] text-white/55">Same numbers on {title}'s screen = nobody is listening in. Audio and video go straight between your devices, locked with keys only you two have.</p>
+      {showSn && (
+        <div className="relative z-10 mx-auto mt-3 w-[min(92vw,360px)] rounded-2xl border border-white/12 bg-black/70 p-3.5 backdrop-blur-xl" role="region" aria-label="Call seal">
+          <div className="text-[10.5px] font-semibold tracking-[0.16em] text-white/50 uppercase">Who can hear you</div>
+          {hearing.length ? (
+            <ul className="mt-2 flex flex-wrap gap-1.5">
+              {hearing.map((fp) => (
+                <li key={fp} className="flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[.06] py-0.5 pr-2.5 pl-0.5">
+                  <Avatar id={who(fp)?.avatar ?? 'av:6'} handle={who(fp)?.handle ?? shortFp(fp)} size={20} />
+                  <span className="text-[12px] text-white/90">{who(fp)?.handle ?? shortFp(fp)}</span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="mt-1.5 text-[12px] text-white/60">Nobody yet. Only people you're connected to can hear you.</p>
+          )}
+          <p className={`mt-2.5 flex items-start gap-1.5 text-[11.5px] leading-snug ${sealOk ? 'text-[#14f195]' : 'text-[#ff8a95]'}`}>
+            <Icon name={sealOk ? 'check' : 'shield'} className="mt-px h-3.5 w-3.5 shrink-0" draw={false} />
+            {sealOk ? 'Checked on this phone: everyone who can hear you is in this room.' : "Someone who can hear you isn't in this room any more. Hang up to be safe."}
+          </p>
+          <p className="mt-1.5 text-[11px] leading-snug text-white/50">Anyone who leaves or is removed stops hearing you at once. Each person's audio travels on its own encrypted line, straight between devices.</p>
+          {sn && (
+            <div className="mt-3 border-t border-white/10 pt-2.5 text-center">
+              <div className="font-mono text-[13px] leading-relaxed tracking-wider text-white">{sn}</div>
+              <p className="mt-1 text-[11px] text-white/55">Same numbers on {title}'s screen = nobody is in the middle.</p>
+            </div>
+          )}
+          <p className="mt-2.5 font-mono text-[9.5px] tracking-wide text-white/30">PROVEN IN LEAN · left_cannot_hear · removed_cannot_hear · connect_sealed</p>
         </div>
       )}
 

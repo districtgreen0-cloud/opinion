@@ -440,6 +440,9 @@ async function handle(sig: Signal) {
     if (t === 'invite' && get().room !== sig.room) noteLive(sig.room, id, 1, !!d.video)
     return
   }
+  // call seal (verify/.../Calls.lean `connect`): only a current member of the room can reach me
+  const sigRoom = useZk.getState().rooms.find((r) => r.id === sig.room)
+  if (sigRoom && !sigRoom.members.includes(from)) return
   const cur = get()
   const mine = cur.id === id && cur.room === sig.room
 
@@ -512,7 +515,7 @@ async function handle(sig: Signal) {
     case 'end':
       closePeer(from)
       setPeer(from, { status: 'left', stream: null })
-      if (cur.group && cur.phase === 'active') toast(`${nameOf(from)} left the call`)
+      if (cur.group && cur.phase === 'active') toast(`${nameOf(from)} left · can't hear the rest of this call`, 'mint')
       checkEmpty()
       break
   }
@@ -535,6 +538,20 @@ export function wireCalls() {
   if (wired) return
   wired = true
   onSignal((s) => void handle(s))
+  // removal seal (Calls.lean `roomUpdate`): someone removed from the room mid-call is hung up on at once
+  useZk.subscribe((z) => {
+    const c = get()
+    if (c.phase === 'idle' || !c.room) return
+    const room = z.rooms.find((r) => r.id === c.room)
+    if (!room) return
+    for (const fp of Object.keys(c.peers)) {
+      if (room.members.includes(fp) || c.peers[fp]?.status === 'left') continue
+      closePeer(fp)
+      setPeer(fp, { status: 'left', stream: null })
+      toast(`${nameOf(fp)} was removed · can't hear the rest of this call`, 'mint')
+      checkEmpty()
+    }
+  })
   window.addEventListener('pagehide', () => get().phase !== 'idle' && hangUp())
   // forget calls that stopped sending "alive"
   setInterval(() => {

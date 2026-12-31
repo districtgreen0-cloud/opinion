@@ -10,6 +10,8 @@ import { Composer, PersonPill } from './Composer'
 import { MAX_PEOPLE, joinRunning, startCall, useCall } from '../lib/call'
 import { isMissedFor, parseRecord, recordLabel } from '../lib/callRecord'
 import { enablePush, platform, testPush, usePush } from '../lib/push'
+import { check, removals, snapOf, type Removal } from '../lib/receipt'
+import { ProofReceiptSheet, RemovalCertificateSheet } from './ProofReceipt'
 
 type View = { k: 'home' } | { k: 'room'; id: string } | { k: 'add' } | { k: 'new' } | { k: 'info'; id: string } | { k: 'contact'; fp: string }
 
@@ -192,11 +194,13 @@ function RoomView({ id, back, info }: { id: string; back: () => void; info: () =
   const room = z.rooms.find((r) => r.id === id)
   const envs = z.envelopes[id] ?? []
   const [text, setText] = useState('')
+  const [rcpt, setRcpt] = useState<{ epoch: number; from: string } | null>(null)
   const end = useRef<HTMLDivElement>(null)
   useEffect(() => {
     end.current?.scrollIntoView({ block: 'end' })
   }, [envs.length])
   if (!room) return null
+  const roomOk = check(snapOf(room)) // Proof Receipt check (verify/OpinionVerify/ZkChat/Receipt.lean)
   const nameOf = (fp: string) => (fp === z.me!.fp ? 'you' : (z.contacts.find((c) => c.fp === fp)?.handle ?? shortFp(fp)))
   const avOf = (fp: string) => (fp === z.me!.fp ? z.me!.avatar : (z.contacts.find((c) => c.fp === fp)?.avatar ?? 'av:6'))
 
@@ -314,6 +318,16 @@ function RoomView({ id, back, info }: { id: string; back: () => void; info: () =
                   <span className={t && emojiOnly(t) ? 'text-[34px] leading-tight' : 'text-[14px] leading-snug break-words'}>{t ?? '…'}</span>
                 )}
                 <div className={`mt-0.5 flex items-center justify-end gap-1 text-[9.5px] ${mine ? 'text-white/45' : 'text-white/35'}`}>
+                  {t != null && !z.showCipher && (
+                    <button
+                      onClick={() => setRcpt({ epoch: e.epoch, from: e.from })}
+                      className={`-my-1 grid h-5 w-5 place-items-center rounded-full hover:bg-white/10 ${roomOk ? 'text-[#14f195]/70 hover:text-[#14f195]' : 'text-[#ff8a95]'}`}
+                      aria-label="Proof receipt: who can read this"
+                      title="Proof receipt"
+                    >
+                      <Icon name="shield" className="h-3 w-3" strokeWidth={2} draw={false} />
+                    </button>
+                  )}
                   {clock(e.ts)}
                   {mine && <Icon name="check" className="h-3 w-3 text-[#14f195]/80" strokeWidth={2} draw={false} />}
                 </div>
@@ -324,6 +338,7 @@ function RoomView({ id, back, info }: { id: string; back: () => void; info: () =
         })}
       </ul>
       <div ref={end} />
+      {rcpt && <ProofReceiptSheet room={room} epoch={rcpt.epoch} from={rcpt.from} onClose={() => setRcpt(null)} />}
     </Panel>
   )
 }
@@ -419,6 +434,7 @@ function RoomInfo({ id, back }: { id: string; back: () => void }) {
             ))}
           </ul>
           <p className="mt-4 text-[11px] leading-relaxed text-white/35">Adding or removing someone generates a new room key for the remaining members. New members can't read earlier messages, and removed members can't read new ones.</p>
+          <RemovalList room={room} />
         </>
       )}
     </Panel>
@@ -684,5 +700,33 @@ function CallMenu({ disabled, who, group, onCall }: { disabled: boolean; who: st
         </span>
       )}
     </span>
+  )
+}
+
+/** Removal certificates, read from the room's key record (not the relay's log). */
+function RemovalList({ room }: { room: Room }) {
+  const z = useZk()
+  const [open, setOpen] = useState<Removal | null>(null)
+  const list = removals(room)
+  if (!list.length) return null
+  const name = (fp: string) => z.contacts.find((c) => c.fp === fp)?.handle ?? shortFp(fp)
+  return (
+    <>
+      <h3 className="sec-h">Removal certificates</h3>
+      <ul className="space-y-1.5">
+        {list.map((r) => (
+          <li key={`${r.fp}:${r.epoch}`}>
+            <button onClick={() => setOpen(r)} className="flex w-full items-center gap-2.5 rounded-2xl border border-white/10 bg-white/[.04] px-3 py-2 text-left hover:bg-white/[.07]">
+              <Icon name={r.ok ? 'shield' : 'warn'} className={`h-4 w-4 shrink-0 ${r.ok ? 'text-[#14f195]' : 'text-[#ff8a95]'}`} draw={false} />
+              <span className="min-w-0 flex-1 truncate text-[12.5px] text-white/85">
+                {name(r.fp)} <span className="text-white/45">· can't read from v{r.epoch}{r.readmittedAt !== null ? ` to v${r.readmittedAt - 1}` : ''}</span>
+              </span>
+              <Icon name="arrowRight" className="h-3.5 w-3.5 text-white/40" draw={false} />
+            </button>
+          </li>
+        ))}
+      </ul>
+      {open && <RemovalCertificateSheet cert={open} onClose={() => setOpen(null)} />}
+    </>
   )
 }

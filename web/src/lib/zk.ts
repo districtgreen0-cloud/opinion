@@ -130,6 +130,17 @@ export async function newSigningKey(): Promise<{ pub: PubJwk; priv: JsonWebKey }
   return { pub: { kty: 'EC', crv: 'P-256', x: p.x!, y: p.y! }, priv: await subtle.exportKey('jwk', kp.privateKey) }
 }
 const sigKeys = new Map<string, Promise<CryptoKey>>()
+/** Proof that this device holds its identity (ECDH) key, for the relay's one-time challenge. */
+export async function proveKey(me: Identity, ch: { id: string; pub: PubJwk }): Promise<{ id: string; mac: string } | null> {
+  if (!me.sig) return null
+  const priv = await subtle.importKey('jwk', me.priv, { name: 'ECDH', namedCurve: 'P-256' }, false, ['deriveBits'])
+  const pub = await subtle.importKey('jwk', ch.pub, { name: 'ECDH', namedCurve: 'P-256' }, false, [])
+  const bits = await subtle.deriveBits({ name: 'ECDH', public: pub }, priv, 256)
+  const hk = await subtle.importKey('raw', bits, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'])
+  const mac = await subtle.sign('HMAC', hk, enc.encode(`opinion-zk-pop|${me.fp}|${me.sig.pub.x}|${me.sig.pub.y}|${ch.id}`))
+  return { id: ch.id, mac: b64(mac) }
+}
+
 /** Headers for a signed relay request: X-ZK-Fp / X-ZK-Ts / X-ZK-Sig over `${METHOD} ${path}\n${ts}\n${body}`. */
 export async function signRequest(me: Identity, method: string, path: string, body: string): Promise<Record<string, string>> {
   if (!me.sig) return {}

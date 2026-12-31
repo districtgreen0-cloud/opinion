@@ -12,6 +12,7 @@ import {
   seal,
   newSigningKey,
   signRequest,
+  proveKey,
   type Identity,
   type PubJwk,
   type Wrapped,
@@ -109,7 +110,7 @@ type State = {
   openRoom: string | null
   requestRoom: (id: string | null) => void
   /** encrypt + relay a call signal to the other members of a room (live only) */
-  sendSignal: (roomId: string, data: Record<string, unknown>) => Promise<boolean>
+  sendSignal: (roomId: string, data: Record<string, unknown>, retried?: boolean) => Promise<boolean>
   /** is the live socket for this room open (calls ring over it) */
   socketOpen: (roomId: string) => boolean
   myInvite: () => string
@@ -237,7 +238,7 @@ export const useZk = create<State>((set, get) => {
 
   /** a member we hold keys for writes a real encrypted message from *their* side */
   /** `push`: what the relay may tell offline members ('message' = "new message", 'missed' = "missed call", false = nothing). */
-  const sendAs = async (roomId: string, author: Identity | null | undefined, text: string, notify: 'message' | 'missed' | false = 'message') => {
+  const sendAs = async (roomId: string, author: Identity | null | undefined, text: string, notify: 'message' | 'missed' | false = 'message', retried = false): Promise<void> => {
     const s = get()
     const room = s.rooms.find((r) => r.id === roomId)
     if (!room || !author) return // identity not ready yet (first open) or a peer we hold no key for
@@ -248,6 +249,11 @@ export const useZk = create<State>((set, get) => {
     const env: Envelope = { id, room: roomId, from: author.fp, epoch: room.epoch, ts: Date.now(), ...w }
     if (!LIVE) return push(env)
     const r = await signedApi<Envelope>(author, `/rooms/${roomId}/messages`, 'POST', { envelope: env, push: notify })
+    // the room key rotated under us (someone joined / left): fetch the new key and re-encrypt, once
+    if (!r.ok && r.error === 'stale_epoch' && !retried) {
+      await get().sync()
+      return sendAs(roomId, author, text, notify, true)
+    }
     if (!r.ok) return void useStore.getState().toast(r.error === 'rate_limited' ? 'Slow down a little.' : r.error === 'not_a_member' ? 'You are no longer in this room.' : 'Message not sent. Check your connection.', 'ember')
     await push(r.data) // the relay's copy carries its timestamp
   }
@@ -388,7 +394,11 @@ export const useZk = create<State>((set, get) => {
       }
       persist()
       if (LIVE) {
-        await api('/keys', { method: 'POST', body: JSON.stringify({ fp: me.fp, pub: me.pub, sigPub: me.sig.pub, handle, avatar }) }) // public keys only
+        // public keys only, plus a one-time proof that this device holds the identity key (needed to attach the signing key)
+        const ch = await api<{ id: string; pub: PubJwk }>('/challenge', { method: 'POST', body: '{}' })
+        const pop = ch.ok ? await proveKey(me, ch.data).catch(() => null) : null
+        // signed, so the relay lets this device (and only this device) update the name / avatar on its identity
+        await signedApi(me, '/keys', 'POST', { fp: me.fp, pub: me.pub, sigPub: me.sig.pub, pop, handle, avatar })
         await get().sync()
         if (poll) clearInterval(poll)
         poll = setInterval(() => document.visibilityState === 'visible' && get().sync(), 20_000)
@@ -582,7 +592,7 @@ export const useZk = create<State>((set, get) => {
     },
     openRoom: null,
     requestRoom: (openRoom) => set({ openRoom }),
-    sendSignal: async (roomId, data) => {
+    sendSignal: async (roomId, data, retried = false) => {
       const s = get()
       const room = s.rooms.find((r) => r.id === roomId)
       if (!LIVE || !room || !s.me) return false
@@ -591,6 +601,10 @@ export const useZk = create<State>((set, get) => {
       const id = rid(16)
       const w = await seal(key, JSON.stringify(data), sigAad(roomId, s.me.fp, room.epoch, id))
       const r = await signedApi(s.me, `/rooms/${roomId}/signal`, 'POST', { envelope: { id, from: s.me.fp, epoch: room.epoch, ...w } })
+      if (!r.ok && r.error === 'stale_epoch' && !retried) {
+        await get().sync()
+        return get().sendSignal(roomId, data, true)
+      }
       return r.ok
     },
     socketOpen: (roomId) => sockets.get(roomId)?.readyState === WebSocket.OPEN,
